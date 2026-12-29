@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="540" viewBox="0 0 720 540" role="img" aria-labelledby="title desc">
+<title id="title">Cal Watch dashboard widget showing December 2026</title>
+<desc id="desc">Monthly calendar grid for December 2026 with today, the 28th, shown in brackets.</desc>
+<rect width="720" height="540" rx="24" fill="#101010"/>
+<rect x="28" y="28" width="664" height="484" rx="14" fill="none" stroke="#2fbf3f" stroke-width="2"/>
+<g fill="#35c759" font-family="ui-monospace, Menlo, Consolas, monospace" text-anchor="middle">
+<text x="360" y="105" font-size="40">2026/12</text>
+<text x="85" y="165" font-size="34">Sun</text>
+<text x="177" y="165" font-size="34">Mon</text>
+<text x="269" y="165" font-size="34">Tue</text>
+<text x="361" y="165" font-size="34">Wed</text>
+<text x="453" y="165" font-size="34">Thu</text>
+<text x="545" y="165" font-size="34">Fri</text>
+<text x="637" y="165" font-size="34">Sat</text>
+<text x="269" y="225" font-size="36">1</text>
+<text x="361" y="225" font-size="36">2</text>
+<text x="453" y="225" font-size="36">3</text>
+<text x="545" y="225" font-size="36">4</text>
+<text x="637" y="225" font-size="36">5</text>
+<text x="85" y="283" font-size="36">6</text>
+<text x="177" y="283" font-size="36">7</text>
+<text x="269" y="283" font-size="36">8</text>
+<text x="361" y="283" font-size="36">9</text>
+<text x="453" y="283" font-size="36">10</text>
+<text x="545" y="283" font-size="36">11</text>
+<text x="637" y="283" font-size="36">12</text>
+<text x="85" y="341" font-size="36">13</text>
+<text x="177" y="341" font-size="36">14</text>
+<text x="269" y="341" font-size="36">15</text>
+<text x="361" y="341" font-size="36">16</text>
+<text x="453" y="341" font-size="36">17</text>
+<text x="545" y="341" font-size="36">18</text>
+<text x="637" y="341" font-size="36">19</text>
+<text x="85" y="399" font-size="36">20</text>
+<text x="177" y="399" font-size="36">21</text>
+<text x="269" y="399" font-size="36">22</text>
+<text x="361" y="399" font-size="36">23</text>
+<text x="453" y="399" font-size="36">24</text>
+<text x="545" y="399" font-size="36">25</text>
+<text x="637" y="399" font-size="36">26</text>
+<text x="85" y="457" font-size="36">27</text>
+<text x="177" y="457" font-size="36">[28]</text>
+<text x="269" y="457" font-size="36">29</text>
+<text x="361" y="457" font-size="36">30</text>
+<text x="453" y="457" font-size="36">31</text>
+</g></svg>

@@ -1,0 +1,18 @@
+{
+  "name": "calwatch",
+  "private": true,
+  "license": "MIT",
+  "version": "0.6.29",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "qr": "evenhub qr"
+  },
+  "devDependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "typescript": "^7.0.2",
+    "vite": "^5.4.0"
+  }
+}

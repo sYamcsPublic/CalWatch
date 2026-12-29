@@ -1,0 +1,817 @@
+// Even G2 カレンダー プラグイン画面
+//
+// 公式ドキュメントで確認した仕様（2026-12-14閲覧）:
+// - Your First App (Last updated: 2026-11-28)
+//   https://hub.evenrealities.com/docs/get-started/quickstart/first-app
+//   waitForEvenAppBridge() を待ってから他のSDKメソッドを呼ぶ。
+//   createStartUpPageContainer で576×288キャンバスにコンテナを置く。
+//   isEventCapture: 1 のコンテナが入力を受ける。
+//   テキストコンテナのタップは event.sysEvent、スクロール境界は
+//   event.textEvent に届く。CLICK_EVENT(0)は省略されうるため
+//   sysEvent の存在を確認してから ?? CLICK_EVENT で補う。
+//   textContainerUpgrade がちらつきのないテキスト更新。
+//   ルートページのダブルタップは shutDownPageContainer(1)
+//   （システムの終了確認ダイアログ）が必須。
+// - Device APIs (Last updated: 2026-11-28)
+//   https://hub.evenrealities.com/docs/build/device-apis
+//   CLICK_EVENT=0 / SCROLL_TOP_EVENT=1（スワイプ上）/
+//   SCROLL_BOTTOM_EVENT=2（スワイプ下）/ DOUBLE_CLICK_EVENT=3 /
+//   LONG_PRESS_EVENT=9 / LONG_PRESS_RELEASE_EVENT=10
+//   （長押しはSDK 0.0.14+、Even App 2.2.9+）。
+//   入力を受け取るコンテナは1ページに1つだけ。
+//   setLocalStorage(key, value) / getLocalStorage(key) で保存・読み戻し。
+//   タップ直後の長押しはOSのコンテキストメニューに取られるため、
+//   長押しは補助操作として扱い、唯一の経路にはしない。
+// - Display & UI System (Last updated: 2026-11-20)
+//   画像4個＋その他8個まで。テキストは左上揃え、フォントサイズや
+//   配置の指定はできない。文字数上限は create 1,000 / upgrade 2,000。
+//
+// 操作:
+// - スワイプ上 (SCROLL_TOP_EVENT)    : 前月へ（ヘッダのみ表示中は表示位置を前へ）
+// - スワイプ下 (SCROLL_BOTTOM_EVENT) : 翌月へ（ヘッダのみ表示中は表示位置を次へ）
+//   ヘッダのみ表示中の位置循環: 上中央→右上→上下左右中央→左下→
+//   下中央→右下→左上→上中央…（下スクロールで次、上スクロールで前）
+// - タップ (CLICK_EVENT)             : 今月以外を表示中は今月へ戻る。
+//                                      今月を表示中はヘッダのみ表示
+//                                      （年月日曜時分秒のみ）と
+//                                      ヘッダ＋今月カレンダーを切り替える
+// - 長押し (LONG_PRESS_EVENT)        : 今月へ戻る（補助。OSメニューと競合しうる）
+// - ダブルタップ (DOUBLE_CLICK_EVENT): 終了確認ダイアログ（公式必須）
+//
+//
+// 表示はバックエンドに依存せず、このファイル内で生成する。
+// 2026-12-17要望で全画面も半角ベース＋英語曜日（Sun〜Sat）に統一し、
+// 今日は [17] の括弧強調、ヘッダーは年月日時分秒を毎秒更新する。
+// 操作案内と「今日の日付」パネルは廃止。月送りは保存せず、
+// ダッシュボード表示とは連動しない（ダッシュボードは常に今月）。
+//
+// 0.6.0で実機・シミュレータ表示確認済み（2026-12-18）。
+
+import {
+  waitForEvenAppBridge,
+  TextContainerProperty,
+  TextContainerUpgrade,
+  CreateStartUpPageContainer,
+  RebuildPageContainer,
+  OsEventTypeList,
+  MenuContainerProperty,
+  MenuItemProperty,
+} from '@evenrealities/even_hub_sdk'
+import './phone.css'
+import { initPhoneUi } from './phone-ui'
+import {
+  DATE_FORMAT_MENU_LABELS,
+  DEFAULT_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  WEEK_START_SHORT_LABELS,
+  WIDGET_DATE_FORMAT_KEY,
+  WIDGET_TIME_ZONE_KEY,
+  WIDGET_WEEK_START_KEY,
+  formatDatePart,
+  formatMonthLine,
+  getZonedNowParts,
+  nextDateFormat,
+  nextWeekStart,
+  parseSettings,
+  resolveTimeZone,
+  serializeSettings,
+  weekdayLabel,
+  type CalWatchSettings,
+  type DateFormat,
+  type WeekStart,
+} from './settings'
+
+const MIN_YEAR = 1980
+const MAX_YEAR = 2099
+
+// コンテナID（create と upgrade で一致させる）
+const ID_HEADER = 1
+
+type YearMonth = { year: number; month: number }
+
+function getToday(): { year: number; month: number; day: number } {
+  // 選択中タイムゾーン（auto はスマホのシステム設定）の「今日」。
+  const now = getZonedNowParts(resolveTimeZone(settings))
+  return { year: now.year, month: now.month, day: now.day }
+}
+
+function isValidYearMonth(year: number, month: number): boolean {
+  return (
+    Number.isInteger(year) &&
+    year >= MIN_YEAR &&
+    year <= MAX_YEAR &&
+    Number.isInteger(month) &&
+    month >= 1 &&
+    month <= 12
+  )
+}
+
+function shiftMonth(current: YearMonth, delta: number): YearMonth {
+  const total = current.year * 12 + (current.month - 1) + delta
+  const year = Math.floor(total / 12)
+  const month = (total % 12) + 1
+  if (!isValidYearMonth(year, month)) return current
+  return { year, month }
+}
+
+function formatDayCellHalf(day: number, isToday: boolean): string {
+  const str = String(day)
+  if (isToday) return (day < 10 ? '   [' : '  [') + str + ']'
+  if (day === 1) return '     1'
+  if (day < 10) return '    ' + str
+  // 0.6.19試作: 11日も他の2桁と同じ空白3個（左へ約5px）。
+  // 実測では中心は合っていたが左端の空きで右寄りに見えたため、
+  // 他の1x日とそろえた見た目を実機判定する。戻す可能性あり。
+  return '   ' + str
+}
+
+const WEEKDAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+// 曜日行の左空白数（0.6.18、シミュレータ画像実測で校正）。
+// 曜日名の実幅がMon約37px〜Fri約19pxと大きく違うため、一律
+// 空白1個ではTue/Thu/Fri/Satが列中心より左へ寄っていた。
+// 列中心（ピッチ46pxの中央）に近づくよう曜日ごとに空白数を変える。
+// 実測中心のずれ: Sun-3px / Mon0 / Tue-5→0 / Wed-1 / Thu-4→+1 /
+// Fri-9→+1 / Sat-5.5→-0.5（空白5px単位の調整限界内）。
+const WEEKDAY_PAD_SPACES = [1, 1, 2, 1, 2, 3, 2]
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+// 文字幅の校正（2026-12-18シミュレータ実測）: 576px幅で
+// 「2026/12/18(Fri) 22:00:38」は実測約214px、半角空白は約5px。
+// 空白以外1文字あたりの実測は約9.1px（(214-5)/23）なので、
+// 見立てを9.1pxとする。0.6.6の8.9pxでは実幅を過小評価し、
+// パディングが多めになって中央が右へ寄っていた。
+// タップ時全画面（バックエンド、秒なし・分まで）は同じ式でも
+// 文字列が短い分だけ誤差の積み重なりが小さく、正しい中央に
+// 見えていた。プラグインは秒の分だけ長く誤差が大きいため、
+// 中央寄せでは空白1個分（約5px）左へ補正して、タップ時
+// 全画面の見え方に合わせる（centerDateLine）。
+function textWidthPx(text: string): number {
+  return [...text].reduce((a, c) => a + (c === ' ' ? 5 : 9.1), 0)
+}
+
+// 年月日曜時分秒の行専用の中央寄せ。0.6.14までは一律9.1px
+// 見積もり＋空白1個分左補正だったが、数字が多いこの行では
+// 実幅を過小評価してパディングが1個分多く、中央が約5px右へ
+// 寄っていた（2026-12-21確認）。0.6.15からは右寄せと同じ
+// 文字種ごとの実幅見積もり（dateLineWidthPx）で計算する。
+// 例: 2026/12/21(Mon)8:32:00 は見積もり約216px、左パディング
+// 36個（従来37個）で中心が合う計算だった。0.6.15を実機確認した
+// ところ、まだ少しだけ右にずれて見えたため（2026-12-21夜）、
+// 0.6.16では中央寄せの左パディングをさらに空白1個分（約5px）
+// 減らして、すこし左へ寄せる（年月の行の0.6.8校正と同じ考え方）。
+// 0.6.17は試作: 0.6.16の実機確認で「いい感じ」だったが、秒の
+// 一の位が1のときだけ右寄りに見えるとの指摘（2026-12-21夜）に
+// 対し、そのときだけ左パディングをさらに空白1個分減らす。
+// ただし文字種ごとの見積もりでは'1'は既に狭く見積もられており、
+// 計算上の中心は「○1秒」でむしろ約2px左寄りになるため、この
+// 補正で左へ寄りすぎて見える可能性もある。実機判定用の試作。
+// 0.6.18: シミュレータ画像6枚（2026-12-21夜）のピクセル実測で
+// 校正した。半角空白5pxちょうど、数字の送り幅は11〜12pxで平均
+// 11.5px、'1'は約8px、'/'7px、'('7px、')'6px、':'約4px、
+// 曜日はMon約37px・Fri約19pxなど文字ごとに大きく違う。
+// 実測では「○1秒」で中心はむしろ左へ寄り、0.6.17補正は
+// 左へ寄せすぎだったため外した。代わりに中央寄せのパディング
+// 計算では数字をすべて11.5pxとして扱い（normalizeDigits）、
+// 秒・分が変わっても左パディングが変わらないようにする。
+// これで「1」が入る秒だけ開始位置がかくっと動くことがなくなる
+// （文字列の右端と中心は数px動くが、開始位置は安定する）。
+// 数字を太く見積もる分、0.6.16の空白1個分左寄せ校正は
+// 相殺されるため付けない（通常秒の開始位置は0.6.16/0.6.17と
+// 同じになる計算）。
+function centerDateLine(text: string, widthPx: number): string {
+  const leftPad = Math.max(
+    0,
+    Math.round((widthPx - dateLineWidthPx(text, true)) / 2 / 5)
+  )
+  return ' '.repeat(leftPad) + text
+}
+
+// 年月の行は0.6.8で空白1個分（約5px）左へ寄せる校正を入れた。
+// monthLineInWideColumn が同じ校正を再現する。
+
+// 年月日曜時分秒の行の実幅見積もり（中央寄せ・右寄せ共通）。
+// textWidthPx の一律9.1pxは平均値で、数字が多いこの行では実幅を
+// 約10px過小評価する（数字は'1'以外約11.5px、'1'約8pxという
+// DocsReader4EH実測ベースの記録がある）。そのため右寄せでは
+// パディングが多すぎて右端が画面端に張り付き、文字列が長いとき
+// （2桁月・2桁日・2桁時）に秒が見切れた（2026-12-20確認、0.6.14）。
+// ここでは文字種ごとに実幅寄りの値で見積もる。0.6.18で
+// シミュレータ画像6枚のピクセル実測に合わせて校正した
+// （'1'約8px、'/'7px、'('7px、')'6px、':'約4px、曜日英字は
+// DATE_LINE_LETTER_PX の実測表）。少し過大に見積もる分は
+// 右余白が数px増えるだけなので安全側に倒れる。
+// 最も長い例 2028/12/28(Wed)23:59:59 は見積もり約230pxで、
+// 右寄せでも右端が画面内に収まる。
+const DATE_LINE_LETTER_PX: Record<string, number> = {
+  S: 11.5, M: 16, T: 10.5, W: 15, F: 9,
+  u: 11, n: 10, e: 10, d: 10, h: 11, r: 7, i: 3, a: 10, t: 8, o: 11,
+}
+
+function dateLineWidthPx(text: string, normalizeDigits = false): number {
+  return [...text].reduce((a, c) => {
+    if (c === ' ') return a + 5
+    // 和暦時の日本語曜日（日〜土）など非ASCIIは全角20px。
+    // 英語曜日（Mon約37px等）より狭い分、中央寄せ・右寄せの
+    // パディングが増えて開始位置が右へ寄る（0.6.23で計算し直し）。
+    if ((c.codePointAt(0) ?? 0) > 127) return a + 20
+    if (c === '1') return a + (normalizeDigits ? 11.5 : 8)
+    if (c >= '0' && c <= '9') return a + 11.5
+    if (c === '/') return a + 7
+    if (c === '(') return a + 7
+    if (c === ')') return a + 6
+    if (c === ':') return a + 4
+    if (c in DATE_LINE_LETTER_PX) return a + DATE_LINE_LETTER_PX[c]
+    if (c >= 'A' && c <= 'Z') return a + 11
+    return a + 10.5
+  }, 0)
+}
+
+function alignHalfWidthPx(
+  text: string,
+  widthPx: number,
+  align: 'left' | 'center' | 'right'
+): string {
+  if (align === 'left') return text
+  if (align === 'center') return centerDateLine(text, widthPx)
+  // 右端に約10pxの余白を残す。見積もりは実幅寄りの
+  // dateLineWidthPx を使う（上記コメント参照）。
+  // 左寄せはパディングなしで見切れようがなく、中央寄せは
+  // centerDateLine（文字種ごとの見積もり、0.6.15。0.6.16で空白1個分左へ）で計算する。
+  const leftPad = Math.max(
+    0,
+    Math.floor((widthPx - 10 - dateLineWidthPx(text)) / 5)
+  )
+  return ' '.repeat(leftPad) + text
+}
+
+// ヘッダのみ表示中かどうか（今月表示中のタップで切り替える）。
+// コンテナ構成は変えず、列コンテナを空にしてヘッダーを1行にする。
+let headerOnly = false
+
+// ヘッダのみ表示中の表示位置。スクロールで循環する。
+// 縦位置は header コンテナの y 座標（上=6 / 中央=130 / 下=260、
+// 行高28px・画面高288px）、横位置は空白パディングで表現する。
+// コンテナ数は8個のまま増やさない。位置変更時は
+// rebuildPageContainer で同じ8コンテナを作り直す（一瞬ちらつく）。
+const HEADER_POSITIONS = [
+  { align: 'center', y: 6 }, // 上中央（デフォルト）
+  { align: 'right', y: 6 }, // 右上
+  { align: 'center', y: 130 }, // 上下左右中央
+  { align: 'left', y: 260 }, // 左下（下端288・マージンゼロ）
+  { align: 'center', y: 260 }, // 下中央
+  { align: 'right', y: 260 }, // 右下
+  { align: 'left', y: 6 }, // 左上
+] as const
+let headerPositionIndex = 0
+
+// スマホ側画面の選択肢表示用（英語を先、日本語を後）。
+const HEADER_POSITION_LABELS = [
+  'Top Center / 上中央',
+  'Top Right / 右上',
+  'Center / 中央',
+  'Bottom Left / 左下',
+  'Bottom Center / 下中央',
+  'Bottom Right / 右下',
+  'Top Left / 左上',
+] as const
+
+// スマホ側画面とグラス側メニューで共有する設定（0.6.22、0.6.23で
+// Date Format のグラス／ウィジェット反映と Week Starts On を追加）。
+// タイムゾーンだけはスマホ側画面でのみ変更する（0.6.27、グラス側
+// メニューには入れない）。保存はSDK localStorage。配置位置キーは
+// 従来どおり別に保持する。
+// Date Format は年月の行（二行目）に加え、M/D/YYYY のときは
+// 年月日曜時分秒の行の日付の並びも変える（0.6.24）。和暦のときだけ
+// 曜日表記（一行目と曜日行）を日本語にする（settings.ts参照）。
+let settings: CalWatchSettings = { ...DEFAULT_SETTINGS }
+
+// グラス側メニュー項目ID。文言は現在状態ではなく切り替え先を示す。
+const MENU_ITEM_SCROLL_LOCK = 1
+const MENU_ITEM_DATE_FORMAT = 2
+const MENU_ITEM_WEEK_START = 3
+
+function buildMenuObject(): MenuContainerProperty {
+  return new MenuContainerProperty({
+    menuItems: [
+      new MenuItemProperty({
+        itemID: MENU_ITEM_SCROLL_LOCK,
+        itemName: settings.scrollLocked ? 'Unlock Scroll' : 'Lock Scroll',
+      }),
+      new MenuItemProperty({
+        itemID: MENU_ITEM_DATE_FORMAT,
+        itemName: `Date: ${DATE_FORMAT_MENU_LABELS[nextDateFormat(settings.dateFormat)]}`,
+      }),
+      new MenuItemProperty({
+        itemID: MENU_ITEM_WEEK_START,
+        itemName: `Week: ${WEEK_START_SHORT_LABELS[nextWeekStart(settings.weekStart)]}`,
+      }),
+    ],
+  })
+}
+
+// ヘッダのみ表示の配置位置は保存し、次に入るとき・プラグインを
+// 開き直したときに復元する（0.6.12）。保存できない環境では
+// セッション内保持（変数の値）だけにフォールバックする。
+const HEADER_POSITION_STORAGE_KEY = 'calwatch.headerPositionIndex'
+
+function headerText(): string {
+  const now = getZonedNowParts(resolveTimeZone(settings))
+  // M/D/YYYY のときはこの行の日付の並びも合わせる（0.6.24）。
+  // 並び替えだけなので文字列幅は変わらず、中央寄せ・右寄せの
+  // パディング計算は従来のまま合う。タイムゾーンが変わっても
+  // 桁数構成は同じ（時だけ1〜2桁）ため、中央寄せ・右寄せの
+  // パディング計算も従来のまま合う（0.6.27確認）。
+  const dateLine = `${formatDatePart(now.year, now.month, now.day, settings.dateFormat)}(${weekdayLabel(now.dow, settings.dateFormat)})${now.hour}:${pad2(now.minute)}:${pad2(now.second)}`
+  if (headerOnly)
+    return alignHalfWidthPx(dateLine, 576, HEADER_POSITIONS[headerPositionIndex].align)
+  // ヘッダーは年月日曜時分秒の1行だけ（y=6）。
+  // 年月の行は水曜列コンテナの先頭行へ移した（下記）。
+  return centerDateLine(dateLine, 576)
+}
+
+// 重ね方式（0.6.10試作をシミュレータで判定し、0.6.11で正式化）:
+// 年月日曜時分秒だけ12px上へ寄せ、年月は0.6.8時点の位置
+// （y=46、空白1個分左寄せ校正込み）に残すため、左から4列目
+// （列index=3。週開始が日曜なら水曜列）のコンテナを横に広げて
+// 他の列に重ねる。0.6.23で週開始を変更できるようにしたため、
+// 列は曜日ではなく表示位置（index）で扱う。
+// - 4列目コンテナ: x=125, y=46, 幅324, 高さ224。
+//   先頭行（y=46）が年月、2行目以降がその列の曜日・日付。
+// - 年月のパディングは、576px幅ヘッダーでの centerMonthLine の
+//   空白数から25個（125px分）引いた数にし、グリフ開始位置を
+//   0.6.8と一致させる（例: 2026/12 は空白50個→25個、開始x=250）。
+// - 4列目の曜日・日付行は空白28個（140px）を前置し、
+//   125+140=265 で元の4列目x位置と一致させる。
+// - 他の列は従来通り x=127+dow*46, y=74。ただし列コンテナ幅は56px
+//   （ピッチ46pxより10px広く隣列へ重なる）。2桁の今日セル
+//   '  [20]' は実幅約45pxで、46px幅では実機・プレビューで折り返して
+//   今日と翌週の日付が1行下へずれた（2026-12-20確認、0.6.13で修正）。
+//   幅を広げても左揃えの文字位置は変わらない。
+// - zOrderIndex は水曜列を最下層（1）、他の列を2〜8、headerを9にし、
+//   重なった領域でも他の列とheaderの文字が上に来るようにする。
+//   年月の行（y=46〜74）は他の列（y=74〜）と重ならない。
+// - 入力キャプチャは従来通り日曜列（ecol0）。
+// 0.6.11でタップ時全画面（expanded）にも同じ方式を適用した。
+const MONTH_COLUMN_INDEX = 3
+const MONTH_COLUMN_X = 125
+const MONTH_COLUMN_PAD_SPACES = 25
+const MONTH_COLUMN_LINE_PREFIX = ' '.repeat(28)
+
+// 年月の行の実幅見積もり（中央寄せの再計算用、0.6.23）。
+// 数字は'1'約8px・他約11.5px、'/'約7px、漢字は全角20px。
+// 例: 2026/12 と 12/2026 は同じ文字の並び替えで約72.5px、
+// 令和8年12月 は漢字4文字を含み約111px。
+function monthLineWidthPx(text: string): number {
+  return [...text].reduce((a, c) => {
+    if (c === ' ') return a + 5
+    if ((c.codePointAt(0) ?? 0) > 127) return a + 20
+    if (c === '1') return a + 8
+    if (c >= '0' && c <= '9') return a + 11.5
+    if (c === '/') return a + 7
+    return a + 10.5
+  }, 0)
+}
+
+function monthLineInWideColumn(year: number, month: number): string {
+  // 年月の行（二行目）。M/D/YYYY では一行目の並びも変わる。
+  const text = formatMonthLine(year, month, settings.dateFormat)
+  const baseText = `${year}/${month}`
+  // 従来（YYYY/M）の校正済み開始位置を基準に、文字列幅の差の
+  // 半分だけパディングを増減して中心をそろえる。YYYY/M のときは
+  // 差が0で従来と完全に同じ位置になる。
+  // 例: 2026/12 は空白25個（開始x=250）。12/2026 は同じ文字の
+  // 並び替えで幅が同じため空白25個のまま。令和8年12月 は幅が約38.5px
+  // 広いため空白21個（開始x=230、中心はほぼ同じ）。
+  const basePad =
+    Math.round((576 - textWidthPx(baseText)) / 2 / 5) -
+    1 -
+    MONTH_COLUMN_PAD_SPACES
+  const pad = Math.max(
+    0,
+    basePad - Math.round((monthLineWidthPx(text) - monthLineWidthPx(baseText)) / 10)
+  )
+  return ' '.repeat(pad) + text
+}
+
+// スマホ側画面はbridge接続前から表示する（接続待ちで真っ白にしない）。
+// 操作はbridge接続後に有効化する。
+const phoneUi = initPhoneUi(HEADER_POSITION_LABELS, {
+  onHeaderPositionChange: (index) => {
+    if (index < 0 || index >= HEADER_POSITIONS.length) return
+    headerPositionIndex = index
+    void saveHeaderPosition()
+    if (headerOnly) void rebuildCurrent()
+    phoneUi.setStatus('Saved / 保存しました')
+  },
+  onScrollLockChange: (locked) => {
+    settings = { ...settings, scrollLocked: locked }
+    // スマホ側プレビューへ即時反映する（0.6.24）。
+    phoneUi.updateSettings(settings)
+    void saveSettings()
+    // メニュー文言（切り替え先）を更新するため作り直す。
+    void rebuildCurrent()
+    phoneUi.setStatus('Saved / 保存しました')
+  },
+  onDateFormatChange: (format: DateFormat) => {
+    settings = { ...settings, dateFormat: format }
+    phoneUi.updateSettings(settings)
+    void saveSettings()
+    void rebuildCurrent()
+    phoneUi.setStatus('Saved / 保存しました')
+  },
+  onWeekStartChange: (weekStart: WeekStart) => {
+    settings = { ...settings, weekStart }
+    phoneUi.updateSettings(settings)
+    void saveSettings()
+    void rebuildCurrent()
+    phoneUi.setStatus('Saved / 保存しました')
+  },
+  onTimeZoneChange: (timeZone: string) => {
+    // タイムゾーンはスマホ側画面だけで変更する（グラス側メニューには
+    // 入れない、0.6.27）。今月を表示中だった場合は新しい現地の
+    // 今月へ追従し、他月を閲覧中ならその月は変えない。
+    const wasCurrentMonth =
+      current.year === today.year && current.month === today.month
+    settings = { ...settings, timeZone }
+    today = getToday()
+    if (wasCurrentMonth) {
+      current = { year: today.year, month: today.month }
+    }
+    phoneUi.updateSettings(settings)
+    void saveSettings()
+    void rebuildCurrent()
+    phoneUi.setStatus('Saved / 保存しました')
+  },
+})
+
+const bridge = await waitForEvenAppBridge()
+
+// 起動直後のグラス空白を避けるため（0.6.29）、設定・配置位置の
+// 読み込み完了を待たず、既定設定で先に描画する。読み込みは
+// 初回描画の後で行い、rebuildCurrent で反映する。設定未保存でも
+// 既定値でカレンダーが出る現行挙動はそのまま維持する。
+let today = getToday()
+let current: YearMonth = { year: today.year, month: today.month }
+
+async function saveSettings(): Promise<void> {
+  try {
+    await bridge.setLocalStorage(
+      SETTINGS_STORAGE_KEY,
+      serializeSettings(settings)
+    )
+    // ウィジェット config 用のミラー（manifest.json の
+    // config.source.localStorage → data.request.query で
+    // バックエンドへ渡る）。設定画面を閉じるとEvenアプリが
+    // 設定を読み直してウィジェットを再取得する（公式ドキュメント）。
+    await bridge.setLocalStorage(WIDGET_DATE_FORMAT_KEY, settings.dateFormat)
+    await bridge.setLocalStorage(
+      WIDGET_WEEK_START_KEY,
+      String(settings.weekStart)
+    )
+    // 実効タイムゾーンも渡す（0.6.26、0.6.27で手動選択に対応）。
+    // auto のときはスマホのシステム設定で、起動時と設定変更のたびに
+    // 保存するので、旅行先でタイムゾーンが変わっても次にアプリを
+    // 開いたときに追従する。手動選択のときはその地域を保存する。
+    // auto でシステム設定を取得できないときは書かない（古い値を
+    // 残す方が、既定値へ落ちるより現地に近いため）。
+    const timeZone = resolveTimeZone(settings)
+    if (timeZone) {
+      await bridge.setLocalStorage(WIDGET_TIME_ZONE_KEY, timeZone)
+    }
+  } catch {
+    // 保存できなくてもセッション内では設定を保持する。
+  }
+}
+
+async function saveHeaderPosition(): Promise<void> {
+  try {
+    await bridge.setLocalStorage(
+      HEADER_POSITION_STORAGE_KEY,
+      String(headerPositionIndex)
+    )
+  } catch {
+    // 保存できなくてもセッション内では位置を保持する。
+  }
+}
+
+
+// レイアウト（576×288、上下左右中央寄せ）: ヘッダー＋曜日ごとの7列コンテナ。
+// 列ピッチ46px×7=322px、左余白127px。入力は先頭列コンテナが受け取る。
+// 列は表示位置（index 0〜6）で扱い、曜日は週開始設定から求める。
+function buildColumnText(columnIndex: number): string {
+  if (headerOnly) return ' '
+  const dow = (settings.weekStart + columnIndex) % 7
+  const isCurrentMonth =
+    current.year === today.year && current.month === today.month
+  const daysInMonth = new Date(current.year, current.month, 0).getDate()
+  const firstDay = new Date(current.year, current.month - 1, 1).getDay()
+  const offset = (firstDay - settings.weekStart + 7) % 7
+  // 曜日行: 英語は曜日ごとの左空白（実測校正）、和暦時の日本語1文字は
+  // 全角20pxのため空白3個（15px）で列中心へ寄せる。
+  const weekdayLine =
+    settings.dateFormat === 'wareki'
+      ? '   ' + weekdayLabel(dow, settings.dateFormat)
+      : ' '.repeat(WEEKDAY_PAD_SPACES[dow]) + WEEKDAY_EN[dow]
+  const lines = [weekdayLine]
+  for (let w = 0; w < 6; w++) {
+    const day = w * 7 + columnIndex - offset + 1
+    lines.push(
+      day < 1 || day > daysInMonth
+        ? ' '
+        : formatDayCellHalf(day, isCurrentMonth && day === today.day)
+    )
+  }
+  if (columnIndex === MONTH_COLUMN_INDEX) {
+    return [
+      monthLineInWideColumn(current.year, current.month),
+      ...lines.map((line) => MONTH_COLUMN_LINE_PREFIX + line),
+    ].join('\n')
+  }
+  return lines.join('\n')
+}
+
+function buildContainers() {
+  return [
+    new TextContainerProperty({
+      xPosition: 0,
+      yPosition: headerOnly ? HEADER_POSITIONS[headerPositionIndex].y : 6,
+      width: 576,
+      height: 28,
+      borderWidth: 0,
+      paddingLength: 0,
+      containerID: ID_HEADER,
+      containerName: 'header',
+      content: headerText(),
+      isEventCapture: 0,
+      zOrderIndex: 9,
+    }),
+    ...[0, 1, 2, 3, 4, 5, 6].map((columnIndex) => {
+      const isMonthColumn = columnIndex === MONTH_COLUMN_INDEX
+      return new TextContainerProperty({
+        xPosition: isMonthColumn ? MONTH_COLUMN_X : 127 + columnIndex * 46,
+        yPosition: isMonthColumn ? 46 : 74,
+        width: isMonthColumn ? 324 : 56,
+        height: isMonthColumn ? 224 : 196,
+        borderWidth: 0,
+        paddingLength: 0,
+        containerID: 2 + columnIndex,
+        containerName: `ecol${columnIndex}`,
+        content: buildColumnText(columnIndex),
+        isEventCapture: columnIndex === 0 ? 1 : 0,
+        // 4列目（年月入り広幅コンテナ）は最下層、他の列はその上。
+        zOrderIndex: isMonthColumn ? 1 : 2 + columnIndex,
+      })
+    }),
+  ]
+}
+
+async function createStartUpWithRetry(): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = await bridge.createStartUpPageContainer(
+      new CreateStartUpPageContainer({
+        containerTotalNum: 8,
+        textObject: buildContainers(),
+        menuObject: buildMenuObject(),
+      })
+    )
+    if (result === 0) return true
+    console.error(
+      'Cal Watch plugin: createStartUpPageContainer failed:',
+      result
+    )
+    // 少し待って再試行する。空白のまま放置しないための保険。
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  }
+  return false
+}
+
+const startUpOk = await createStartUpWithRetry()
+if (!startUpOk) {
+  // 再試行しても描画できないときは、スマホ側に案内を出す。
+  phoneUi.setStatus(
+    'Could not draw on glasses. Please reopen the app. / グラスに表示できませんでした。アプリを開き直してください。'
+  )
+}
+
+// 初回描画の後に設定・配置位置を読み込み、反映する（0.6.29）。
+// 読み込みが遅い・固まっても、既定設定のカレンダーは既に出ている。
+void (async () => {
+  try {
+    settings = parseSettings(
+      await bridge.getLocalStorage(SETTINGS_STORAGE_KEY)
+    )
+  } catch {
+    settings = { ...DEFAULT_SETTINGS }
+  }
+  try {
+    const saved = await bridge.getLocalStorage(HEADER_POSITION_STORAGE_KEY)
+    const parsed = Number.parseInt(saved, 10)
+    if (
+      Number.isInteger(parsed) &&
+      parsed >= 0 &&
+      parsed < HEADER_POSITIONS.length
+    ) {
+      headerPositionIndex = parsed
+    }
+  } catch {
+    // 保存領域が使えない環境ではデフォルト（上中央）から始める。
+  }
+  // タイムゾーン設定で「今日」が変わる場合は今月へ追従する。
+  const loadedToday = getToday()
+  const wasCurrentMonth =
+    current.year === today.year && current.month === today.month
+  today = loadedToday
+  if (wasCurrentMonth) {
+    current = { year: today.year, month: today.month }
+  }
+  phoneUi.setReady(settings, headerPositionIndex)
+  // 既存ユーザーのミラーキーを埋める（0.6.23より前は未保存のため）。
+  // これがないとウィジェットは既定値（YYYY/M・日曜始まり・Asia/Tokyo）
+  // で取得する。タイムゾーンもここで保存されるため、更新後に一度
+  // アプリを開くまではウィジェットは従来どおり日本時間で表示される。
+  // 手動選択済みの場合は、その地域がここで改めて保存される。
+  await saveSettings()
+  if (startUpOk) await rebuildCurrent()
+})()
+
+async function renderCurrent(): Promise<void> {
+  await bridge.textContainerUpgrade(
+    new TextContainerUpgrade({
+      containerID: ID_HEADER,
+      containerName: 'header',
+      content: headerText(),
+    })
+  )
+  for (let columnIndex = 0; columnIndex < 7; columnIndex++) {
+    await bridge.textContainerUpgrade(
+      new TextContainerUpgrade({
+        containerID: 2 + columnIndex,
+        containerName: `ecol${columnIndex}`,
+        content: buildColumnText(columnIndex),
+      })
+    )
+  }
+}
+
+// 位置変更・ヘッダのみ表示の出入りで header の y/高さが変わるときは、
+// 同じ8コンテナでページを作り直す。textContainerUpgrade では位置を
+// 変えられないため。失敗したら通常のテキスト更新にフォールバックする。
+async function rebuildCurrent(): Promise<void> {
+  const ok = await bridge.rebuildPageContainer(
+    new RebuildPageContainer({
+      containerTotalNum: 8,
+      textObject: buildContainers(),
+      menuObject: buildMenuObject(),
+    })
+  )
+  if (!ok) {
+    console.error('Cal Watch plugin: rebuildPageContainer failed')
+    await renderCurrent()
+  }
+}
+
+setInterval(() => {
+  const nowToday = getToday()
+  if (
+    nowToday.year !== today.year ||
+    nowToday.month !== today.month ||
+    nowToday.day !== today.day
+  ) {
+    const wasCurrentMonth =
+      current.year === today.year && current.month === today.month
+    today = nowToday
+    if (wasCurrentMonth) {
+      current = { year: today.year, month: today.month }
+    }
+    void renderCurrent()
+    return
+  }
+  void bridge.textContainerUpgrade(
+    new TextContainerUpgrade({
+      containerID: ID_HEADER,
+      containerName: 'header',
+      content: headerText(),
+    })
+  )
+}, 1000)
+
+async function moveMonth(delta: number): Promise<void> {
+  // ヘッダのみ表示中のスクロールは位置変更に割り当てるため、
+  // ここに来るのはカレンダー表示中だけ。
+  const next = shiftMonth(current, delta)
+  if (next.year === current.year && next.month === current.month) {
+    await renderCurrent()
+    return
+  }
+  current = next
+  await renderCurrent()
+}
+
+async function backToCurrentMonth(): Promise<void> {
+  const wasHeaderOnly = headerOnly
+  headerOnly = false
+  current = { year: today.year, month: today.month }
+  // ヘッダのみ表示から戻るときは header の位置・高さを戻すため作り直す。
+  if (wasHeaderOnly) {
+    await rebuildCurrent()
+    return
+  }
+  await renderCurrent()
+}
+
+// ヘッダのみ表示中のスクロール: 表示位置を循環させる。
+async function moveHeaderPosition(delta: number): Promise<void> {
+  const len = HEADER_POSITIONS.length
+  headerPositionIndex = (headerPositionIndex + delta + len) % len
+  void saveHeaderPosition()
+  phoneUi.updateHeaderPosition(headerPositionIndex)
+  await rebuildCurrent()
+}
+
+// タップ: 今月以外なら今月へ戻り、今月ならヘッダのみ⇔カレンダーを切り替える。
+async function onTap(): Promise<void> {
+  if (current.year !== today.year || current.month !== today.month) {
+    await backToCurrentMonth()
+    return
+  }
+  headerOnly = !headerOnly
+  // 入るときは前回の配置位置を復元する（保存値またはセッション内保持）。
+  // header の高さ・位置が変わるため作り直す。
+  await rebuildCurrent()
+}
+
+// スクロールイベントの連続発火で月が飛ばないよう、短いクールダウンを置く。
+let lastScrollAt = 0
+function scrollCooldownPassed(): boolean {
+  const now = Date.now()
+  if (now - lastScrollAt < 300) return false
+  lastScrollAt = now
+  return true
+}
+
+bridge.onEvenHubEvent((event) => {
+  const menuItemClickEvent = event.menuItemClickEvent
+  if (menuItemClickEvent) {
+    if (menuItemClickEvent.itemID === MENU_ITEM_SCROLL_LOCK) {
+      settings = { ...settings, scrollLocked: !settings.scrollLocked }
+      void saveSettings()
+      phoneUi.updateSettings(settings)
+      void rebuildCurrent()
+    } else if (menuItemClickEvent.itemID === MENU_ITEM_DATE_FORMAT) {
+      settings = { ...settings, dateFormat: nextDateFormat(settings.dateFormat) }
+      void saveSettings()
+      phoneUi.updateSettings(settings)
+      void rebuildCurrent()
+    } else if (menuItemClickEvent.itemID === MENU_ITEM_WEEK_START) {
+      settings = { ...settings, weekStart: nextWeekStart(settings.weekStart) }
+      void saveSettings()
+      phoneUi.updateSettings(settings)
+      void rebuildCurrent()
+    }
+    return
+  }
+
+  const textEvent = event.textEvent
+  if (textEvent) {
+    // スワイプはスクロール境界イベントとして textEvent に届く。
+    if (settings.scrollLocked) return
+    if (!scrollCooldownPassed()) return
+    switch (textEvent.eventType) {
+      case OsEventTypeList.SCROLL_TOP_EVENT:
+        // 上スクロール: 前月へ。ヘッダのみ表示中は表示位置を前へ。
+        if (headerOnly) void moveHeaderPosition(-1)
+        else void moveMonth(-1)
+        break
+      case OsEventTypeList.SCROLL_BOTTOM_EVENT:
+        // 下スクロール: 翌月へ。ヘッダのみ表示中は表示位置を次へ。
+        if (headerOnly) void moveHeaderPosition(1)
+        else void moveMonth(1)
+        break
+    }
+    return
+  }
+
+  const sysEvent = event.sysEvent
+  if (!sysEvent) return
+
+  switch (sysEvent.eventType ?? OsEventTypeList.CLICK_EVENT) {
+    case OsEventTypeList.CLICK_EVENT:
+      void onTap()
+      break
+    case OsEventTypeList.LONG_PRESS_EVENT:
+      void backToCurrentMonth()
+      break
+    case OsEventTypeList.DOUBLE_CLICK_EVENT:
+      // ルートページではシステムの終了確認ダイアログが必須（公式）。
+      bridge.shutDownPageContainer(1)
+      break
+    default:
+      // 長押し解除・ライフサイクル等はタップとして扱わない。
+      break
+  }
+})
+
+console.log('Cal Watch plugin initialized')

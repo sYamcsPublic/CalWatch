@@ -1,0 +1,22 @@
+{
+  "edition": "202601",
+  "entrypoint": "index.html",
+  "min_sdk_version": "0.0.16",
+  "min_app_version": "2.5.0",
+  "name": "Cal Watch",
+  "package_id": "com.syamcs.calwatch",
+  "permissions": [
+    {
+      "desc": "Fetches calendar widget data from the developer's backend (calwatch-backend.syamcspublic.workers.dev). / ウィジェット用カレンダーデータを開発者のバックエンドから取得します。",
+      "name": "network",
+      "whitelist": [
+        "https://calwatch-backend.syamcspublic.workers.dev"
+      ]
+    }
+  ],
+  "supported_languages": [
+    "ja",
+    "en"
+  ],
+  "version": "0.6.29"
+}

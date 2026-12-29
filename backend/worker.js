@@ -1,0 +1,407 @@
+// Even G2 カレンダーウィジェット用バックエンド（Cloudflare Workers版）
+// backend/server.cjs と同じ応答を返す。個人情報は扱わない。
+// デプロイ: npx wrangler deploy（要 Cloudflare ログイン）
+// エンドポイント: GET /calendar / GET /calendar?year=2026&month=12
+// 表示設定はウィジェット config からクエリで渡る
+// （?dateFormat=ymd|mdy|wareki&weekStart=0|1|6&timeZone=IANA名、
+// 未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
+// 時刻はその現地時間で生成する、0.6.26）。
+
+// タイムゾーン未指定時の既定値。スマホ側がシステム設定のタイムゾーン
+// （IANA名）をウィジェット config 経由で渡すようになったため（0.6.26）、
+// これは「更新後にまだ一度もアプリを開いていない」場合のフォールバック。
+// それ以前は全ユーザーに日本時間が表示されていた。
+const DEFAULT_TIME_ZONE = 'Asia/Tokyo'
+const FULLWIDTH_SPACE = '　'
+
+// 日付セル: 全角2文字（1桁は全角空白で右寄せ）
+// 曜日セル: 全角2文字（日付の1の位の上に曜日が来る右寄せ）
+// --- カード表示用: 半角数字 + 列コンテナ方式 ---
+// 2026-12-16夜の実機（スマホのダッシュボードプレビュー）写真で校正した。
+// 半角空白は想定の8pxではなく実測約5pxで（DocsReader4EH検証メモの
+// 「実測5px」報告とも一致）、曜日と2桁日付の中心が列中心より約10px左に
+// 寄り、全角空白+1桁日付だけが列中心に合っていた。そのため1桁はそのまま、
+// 曜日・2桁・11・1・今日の括弧だけ左パディングを増やして列中心（46pxの
+// 中央）にそろえる。数字 '1'=7.5px、他の数字=11.5px、括弧=6px、漢字=20px。
+function formatDayCellHalf(day, isToday) {
+  const s = String(day)
+  if (isToday) {
+    // 括弧強調: 2桁は半角空白2つ、1桁は3つで中心を列中央へ。
+    return (day < 10 ? '   [' : '  [') + s + ']'
+  }
+  if (day === 1) return '     1'
+  if (day < 10) return FULLWIDTH_SPACE + s
+  // 0.6.19試作: 11日も他の2桁と同じ空白3個（左へ約5px）。
+  // 実測では中心は合っていたが左端の空きで右寄りに見えたため、
+  // 他の1x日とそろえた見た目を実機判定する。戻す可能性あり。
+  return '   ' + s
+}
+
+// カード用の曜日ヘッダー: 英語曜日（Sun〜Sat）に曜日ごとの
+// 左空白（WEEKDAY_PAD_SPACES、0.6.18実測校正）を付ける。
+// 和暦時の日本語1文字（全角20px）は空白3個（15px）で列中心へ寄せる。
+function formatWeekdayCellHalf(dow, dateFormat) {
+  if (dateFormat === 'wareki') return '   ' + WEEKDAY_JA[dow]
+  return ' '.repeat(WEEKDAY_PAD_SPACES[dow]) + WEEKDAY_EN[dow]
+}
+
+// カード用の列データを生成する。戻り値は表示位置（左から0〜6）ごとの
+// 文字列7本で、各列は「曜日行 + 週6行」の7行固定（不足分は空白行）。
+// 行数が一定なので、月によって上下位置がずれない。
+// 週開始（weekStart: 0=日曜 / 1=月曜 / 6=土曜）で列の曜日が決まる。
+function buildCardColumns(year, month, today, options) {
+  const isCurrentMonth = year === today.year && month === today.month
+  const daysInMonth = getDaysInMonth(year, month)
+  const firstDay = getFirstDayOfWeek(year, month)
+  const offset = (firstDay - options.weekStart + 7) % 7
+
+  // weeks[週][列位置] = 日付（空白は0）
+  const weeks = []
+  let week = new Array(7).fill(0)
+  let col = offset
+  for (let day = 1; day <= daysInMonth; day++) {
+    week[col] = day
+    col++
+    if (col === 7) {
+      weeks.push(week)
+      week = new Array(7).fill(0)
+      col = 0
+    }
+  }
+  if (col > 0) weeks.push(week)
+  while (weeks.length < 6) weeks.push(new Array(7).fill(0))
+
+  const columns = []
+  for (let columnIndex = 0; columnIndex < 7; columnIndex++) {
+    const dow = (options.weekStart + columnIndex) % 7
+    const lines = [formatWeekdayCellHalf(dow, options.dateFormat)]
+    for (let w = 0; w < 6; w++) {
+      const day = weeks[w][columnIndex]
+      lines.push(
+        day === 0
+          ? ' '
+          : formatDayCellHalf(day, isCurrentMonth && day === today.day)
+      )
+    }
+    columns.push(lines.join('\n'))
+  }
+  return columns
+}
+
+function getDaysInMonth(year, month) {
+  return new Date(year, month, 0).getDate()
+}
+
+function getFirstDayOfWeek(year, month) {
+  return new Date(year, month - 1, 1).getDay()
+}
+
+// 指定タイムゾーンでの「今日」を返す。バックエンドはUTC環境
+// （Cloudflare Workers）で動くため、ユーザーのタイムゾーンで
+// 整形しないと海外ユーザーの日付・時刻がずれる（0.6.26）。
+function getToday(timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || DEFAULT_TIME_ZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date())
+    const get = (type) => Number(parts.find((p) => p.type === type).value)
+    return { year: get('year'), month: get('month'), day: get('day') }
+  } catch (e) {
+    const now = new Date()
+    return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() }
+  }
+}
+
+// 全角文字数で中央寄せするための左パディング（行幅は全角文字数で指定）
+// 全角文字列を、指定px幅のコンテナ内で中央寄せする左パディング。
+// 全角1文字=20pxとして、全角空白の個数を四捨五入で決める。
+// カレンダーグリッドを生成する。
+// separator: セル間に全角空白を入れるか（拡大表示用）
+// 戻り値は週の行 + 今日マーカー行で、常に7行（不足分は空白行で埋める）。
+// 行数が一定なので、月によって上下位置がずれない。
+
+function centerHalfWidthPx(text, widthPx) {
+  const textPx = [...text].reduce((a, c) => a + (c === ' ' ? 5 : 9.1), 0)
+  const leftPad = Math.max(0, Math.round((widthPx - textPx) / 2 / 5))
+  return ' '.repeat(leftPad) + text
+}
+
+// 年月の行専用の中央寄せ。実機で年月が少し右に寄って見えるため、
+// 3画面共通で空白1個分（約5px）左へ寄せる（0.6.8）。
+// 年月日曜時分の行の実幅見積もり（プラグインの dateLineWidthPx と
+// 同じ文字種ごとの値）。一律9.1pxでは数字が多いこの行の実幅を
+// 過小評価し、中央が約5px右へ寄っていた（2026-12-21確認、0.6.15）。
+const DATE_LINE_LETTER_PX = {
+  S: 11.5, M: 16, T: 10.5, W: 15, F: 9,
+  u: 11, n: 10, e: 10, d: 10, h: 11, r: 7, i: 3, a: 10, t: 8, o: 11,
+}
+
+function dateLineWidthPx(text, normalizeDigits = false) {
+  return [...text].reduce((a, c) => {
+    if (c === ' ') return a + 5
+    // 和暦時の日本語曜日（日〜土）など非ASCIIは全角20px（0.6.23）。
+    if (c.codePointAt(0) > 127) return a + 20
+    if (c === '1') return a + (normalizeDigits ? 11.5 : 8)
+    if (c >= '0' && c <= '9') return a + 11.5
+    if (c === '/') return a + 7
+    if (c === '(') return a + 7
+    if (c === ')') return a + 6
+    if (c === ':') return a + 4
+    if (c in DATE_LINE_LETTER_PX) return a + DATE_LINE_LETTER_PX[c]
+    if (c >= 'A' && c <= 'Z') return a + 11
+    return a + 10.5
+  }, 0)
+}
+
+// 0.6.16では左パディングを空白1個分減らしてすこし左へ寄せた。
+// 0.6.18: シミュレータ画像6枚のピクセル実測で文字幅を校正し
+// （'1'約8px、曜日英字は実測表）、中央寄せのパディング計算では
+// 数字をすべて11.5pxとして扱って、分が変わっても開始位置が
+// 動かないようにした（プラグインの centerDateLine と同じ校正。
+// 数字を太く見積もる分、空白1個分左寄せは相殺されるため付けない）。
+function centerDateLine(text, widthPx) {
+  const leftPad = Math.max(0, Math.round((widthPx - dateLineWidthPx(text, true)) / 2 / 5))
+  return ' '.repeat(leftPad) + text
+}
+
+// 年月の行の実幅見積もり（中央寄せの再計算用、0.6.23）。
+// 数字は'1'約8px・他約11.5px、'/'約7px、漢字は全角20px。
+// 例: 2026/12 と 12/2026 は同じ文字の並び替えで約72.5px、
+// 令和8年12月 は漢字4文字を含み約111px。
+function monthLineWidthPx(text) {
+  return [...text].reduce((a, c) => {
+    if (c === ' ') return a + 5
+    if (c.codePointAt(0) > 127) return a + 20
+    if (c === '1') return a + 8
+    if (c >= '0' && c <= '9') return a + 11.5
+    if (c === '/') return a + 7
+    return a + 10.5
+  }, 0)
+}
+
+// 年月の行の中央寄せ。従来（YYYY/M、baseText）の校正済み開始位置を
+// 基準に、文字列幅の差の半分だけパディングを増減して中心をそろえる。
+// YYYY/M のときは差が0で従来と完全に同じ位置になる。
+// 例（カード幅322px）: 2026/12 は空白25個。12/2026 は同じ文字の
+// 並び替えで幅が同じため空白25個のまま。令和8年12月 は幅が約38.5px
+// 広いため空白21個。
+function centerMonthLine(text, widthPx, baseText) {
+  const base = baseText || text
+  const centered = centerHalfWidthPx(base, widthPx)
+  const basePad = (centered.startsWith(' ') ? centered.slice(1) : centered)
+    .match(/^ */)[0].length
+  const pad = Math.max(
+    0,
+    basePad - Math.round((monthLineWidthPx(text) - monthLineWidthPx(base)) / 10)
+  )
+  return ' '.repeat(pad) + text
+}
+
+// タップ時全画面（expanded）の重ね方式（0.6.11、プラグインと同様）:
+// 年月日曜時分秒だけ12px上へ寄せ（headerExpanded y=6・1行）、年月は
+// 0.6.8時点の位置（y=46、空白1個分左寄せ校正込み）に残すため、
+// 左から4列目（ecol3）コンテナを横に広げて他の列に重ねる（layout.json:
+// x=125, y=46, 幅324, 高さ224、zOrderIndexは4列目が最下層）。
+// 年月のパディングは576px幅ヘッダーでの空白数から25個（125px分）
+// 引いた数にし、グリフ開始位置を従来と一致させる。4列目の曜日・日付行は
+// 空白28個（140px）を前置し、125+140=265で元の水曜列x位置に合わせる。
+const MONTH_COLUMN_PAD_SPACES = 25
+const MONTH_COLUMN_LINE_PREFIX = ' '.repeat(28)
+
+function monthLineInWideColumn(text, baseText) {
+  const base = baseText || text
+  const textPx = [...base].reduce((a, c) => a + (c === ' ' ? 5 : 9.1), 0)
+  const basePad =
+    Math.round((576 - textPx) / 2 / 5) - 1 - MONTH_COLUMN_PAD_SPACES
+  const pad = Math.max(
+    0,
+    basePad - Math.round((monthLineWidthPx(text) - monthLineWidthPx(base)) / 10)
+  )
+  return ' '.repeat(pad) + text
+}
+
+const WEEKDAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土']
+
+// Date Format の対象は年月の行（プラグイン／タップ時全画面では
+// 二行目、ウィジェットカードでは年月のみの一行目）に加え、
+// M/D/YYYY のときは年月日曜時分の行（タップ時全画面の一行目）の
+// 日付の並びも合わせる（0.6.24）。和暦のときだけ曜日表記を
+// 日本語にする。
+// ymd: 2026/12 / mdy: 12/2026 / wareki: 令和8年12月
+function formatMonthLine(year, month, dateFormat) {
+  if (dateFormat === 'mdy') return `${month}/${year}`
+  if (dateFormat === 'wareki') return formatWarekiMonth(year, month)
+  return `${year}/${month}`
+}
+
+// 年月日曜時分の行の日付部分。mdy のときだけ M/D/YYYY、それ以外は
+// YYYY/M/D。並び替えだけなので文字列幅は変わらず、中央寄せの
+// パディング計算は従来のまま合う（0.6.24確認）。
+function formatDatePart(year, month, day, dateFormat) {
+  if (dateFormat === 'mdy') return `${month}/${day}/${year}`
+  return `${year}/${month}/${day}`
+}
+
+// 和暦の元号取得（0.6.24）。「令和」固定ではなく、実行環境の
+// Intl 日本暦（ICU の元号データ）から取得する。過去月でもその月の
+// 元号になり、将来改元された場合は実行環境（Cloudflare Workers）の
+// ICU が更新されれば追従する。年月表示は月単位なので、その月の
+// 15日で判定する（例: 1989年1月は平成元年1月、2019年4月は
+// 平成31年4月、2019年5月は令和元年5月）。
+let warekiFormatter
+function formatWarekiMonth(year, month) {
+  if (warekiFormatter === undefined) {
+    try {
+      warekiFormatter = new Intl.DateTimeFormat('ja-JP-u-ca-japanese', {
+        era: 'long',
+        year: 'numeric',
+        month: 'long',
+        // 年月→元号の変換専用。UTC正午の15日を固定タイムゾーンで
+        // 整形して同じ日付に寄せるためのもので、表示タイムゾーン
+        // ではない。
+        timeZone: DEFAULT_TIME_ZONE,
+      })
+      const probe = warekiFormatter.format(new Date(Date.UTC(2026, 11, 15, 12)))
+      if (!probe.includes('年') || probe.startsWith('2026')) {
+        warekiFormatter = null
+      }
+    } catch (e) {
+      warekiFormatter = null
+    }
+  }
+  if (warekiFormatter) {
+    // UTC正午を固定タイムゾーンで整形すると同じ日付になる。
+    return warekiFormatter.format(new Date(Date.UTC(year, month - 1, 15, 12)))
+  }
+  // Intl 日本暦が使えない環境向けのフォールバック。表示範囲
+  // （1980〜2099年）で必要な元号だけを改元日で判定する。
+  const midMonth = year * 10000 + month * 100 + 15
+  const eras = [
+    { name: '令和', start: 20190501, startYear: 2019 },
+    { name: '平成', start: 19890108, startYear: 1989 },
+    { name: '昭和', start: 19261225, startYear: 1926 },
+  ]
+  const era = eras.find((e) => midMonth >= e.start) || eras[eras.length - 1]
+  const eraYear = year - era.startYear + 1
+  return `${era.name}${eraYear === 1 ? '元' : eraYear}年${month}月`
+}
+
+function weekdayLabel(dow, dateFormat) {
+  return dateFormat === 'wareki' ? WEEKDAY_JA[dow] : WEEKDAY_EN[dow]
+}
+
+// ウィジェット config（manifest.json）からクエリで渡る表示設定。
+// 未指定・不正値は既定値（YYYY/M・日曜始まり・Asia/Tokyo）にする。
+// timeZone はスマホのシステム設定のIANA名（例: America/New_York）。
+// Intl が受け付けない値は既定値へ落とす（クエリをそのまま
+// timeZone に渡す前に必ずここで検証する）。
+function parseTimeZone(value) {
+  if (!value || value.length > 64 || !/^[A-Za-z0-9_+\-/]+$/.test(value)) {
+    return DEFAULT_TIME_ZONE
+  }
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: value })
+    return value
+  } catch (e) {
+    return DEFAULT_TIME_ZONE
+  }
+}
+
+function parseDisplayOptions(searchParams) {
+  const dateFormat = searchParams.get('dateFormat')
+  const weekStart = Number(searchParams.get('weekStart'))
+  return {
+    dateFormat: ['ymd', 'mdy', 'wareki'].includes(dateFormat)
+      ? dateFormat
+      : 'ymd',
+    weekStart: [0, 1, 6].includes(weekStart) ? weekStart : 0,
+    timeZone: parseTimeZone(searchParams.get('timeZone')),
+  }
+}
+// 曜日行の左空白数（0.6.18、シミュレータ画像実測で校正）。
+// 曜日名の実幅がMon約37px〜Fri約19pxと大きく違うため、一律
+// 空白1個ではTue/Thu/Fri/Satが列中心より左へ寄っていた。
+const WEEKDAY_PAD_SPACES = [1, 1, 2, 1, 2, 3, 2]
+
+function pad2(n) { return String(n).padStart(2, '0') }
+
+function getNowParts(timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || DEFAULT_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date())
+    const get = (t) => Number(parts.find((p) => p.type === t).value)
+    return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute') }
+  } catch (e) {
+    const n = new Date()
+    return { year: n.getFullYear(), month: n.getMonth() + 1, day: n.getDate(), hour: n.getHours(), minute: n.getMinutes() }
+  }
+}
+
+function generateCalendar(year, month, options) {
+  const displayOptions = options || { dateFormat: 'ymd', weekStart: 0 }
+  const today = getToday(displayOptions.timeZone)
+  const now = getNowParts(displayOptions.timeZone)
+  const todayDow = new Date(today.year, today.month - 1, today.day).getDay()
+  const columns = buildCardColumns(year, month, today, displayOptions)
+  const dateLine = `${formatDatePart(now.year, now.month, now.day, displayOptions.dateFormat)}(${weekdayLabel(todayDow, displayOptions.dateFormat)})${now.hour}:${pad2(now.minute)}`
+  const baseMonthLine = `${year}/${month}`
+  const monthLine = formatMonthLine(year, month, displayOptions.dateFormat)
+  // 左から4列目（ecol3）は先頭行に年月、2行目以降にその列の曜日・日付。
+  const ecol3 = [
+    monthLineInWideColumn(monthLine, baseMonthLine),
+    ...columns[3].split('\n').map((line) => MONTH_COLUMN_LINE_PREFIX + line),
+  ].join('\n')
+  return {
+    // ダッシュボードは年月のみ（年月日曜時分の行はなし）。
+    // タップ時全画面は年月日曜時分1行＋水曜列先頭行の年月。
+    header: centerMonthLine(monthLine, 322, baseMonthLine),
+    col0: columns[0], col1: columns[1], col2: columns[2], col3: columns[3],
+    col4: columns[4], col5: columns[5], col6: columns[6],
+    headerExpanded: centerDateLine(dateLine, 576),
+    ecol0: columns[0], ecol1: columns[1], ecol2: columns[2], ecol3,
+    ecol4: columns[4], ecol5: columns[5], ecol6: columns[6],
+  }
+}
+
+function parseYearMonth(searchParams, timeZone) {
+  const today = getToday(timeZone)
+  const year = Number(searchParams.get('year'))
+  const month = Number(searchParams.get('month'))
+  return {
+    year:
+      Number.isInteger(year) && year >= 1980 && year <= 2099
+        ? year
+        : today.year,
+    month:
+      Number.isInteger(month) && month >= 1 && month <= 12
+        ? month
+        : today.month,
+  }
+}
+
+
+export default {
+  async fetch(request) {
+    const url = new URL(request.url)
+    const headers = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    }
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers })
+    }
+    if (url.pathname === '/calendar' && request.method === 'GET') {
+      const options = parseDisplayOptions(url.searchParams)
+      const { year, month } = parseYearMonth(url.searchParams, options.timeZone)
+      return new Response(JSON.stringify(generateCalendar(year, month, options), null, 2), { status: 200, headers })
+    }
+    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404, headers })
+  },
+}

@@ -1,0 +1,219 @@
+/* スマホ側画面（Evenアプリ内WebView）。
+   人気アプリWeatherの設定画面を参考に、薄いグレー背景＋
+   白い角丸カード＋見出し＋選択肢グループの構成にする。
+   公式UI/UX Design Guidelinesはグラス表示中心で、コンパニオン画面の
+   具体寸法はFigma案内側のため、ここではWeatherの見た目に寄せる。
+   0.6.23で黒いヘッダー（アプリ名＋タグライン）は外した。
+   Evenアプリ内ブラウザの表示領域が狭く、アプリ名はEvenアプリ側の
+   タイトルバーに出るため。 */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans',
+    'Noto Sans JP', sans-serif;
+  background: #ececec;
+  color: #1a1a1a;
+  -webkit-text-size-adjust: 100%;
+}
+
+.phone-main {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 4px 16px 40px;
+}
+
+.phone-section h2 {
+  font-size: 22px;
+  font-weight: 500;
+  margin: 28px 4px 14px;
+}
+
+.phone-section:first-child h2 {
+  margin-top: 14px;
+}
+
+.phone-card {
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 20px;
+}
+
+.phone-note {
+  margin: 0 0 16px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: #777777;
+}
+
+.phone-field-label {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.phone-select {
+  width: 100%;
+  appearance: none;
+  border: none;
+  border-radius: 10px;
+  background: #e7e7e7;
+  color: #1a1a1a;
+  font-size: 18px;
+  padding: 16px 44px 16px 20px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 18px center;
+}
+
+.phone-select:disabled,
+.phone-toggle input:disabled {
+  opacity: 0.45;
+}
+
+.phone-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.phone-toggle-text {
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.phone-toggle-text small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: #888888;
+}
+
+.phone-toggle {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 32px;
+}
+
+.phone-toggle input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.phone-toggle-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #d8d8d8;
+  transition: background 0.15s ease;
+  pointer-events: none;
+}
+
+.phone-toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+
+.phone-toggle input:checked + .phone-toggle-track {
+  background: #2e9e4f;
+}
+
+.phone-toggle input:checked + .phone-toggle-track::after {
+  transform: translateX(24px);
+}
+
+.phone-divider {
+  height: 1px;
+  background: #eeeeee;
+  margin: 20px 0;
+}
+
+/* グラス閲覧と同じ順序: 一行目=年月日曜時分秒、二行目=年月。 */
+.phone-preview-clock {
+  text-align: center;
+  font-size: 19px;
+  font-weight: 600;
+  margin: 0 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-preview-title {
+  text-align: center;
+  font-size: 16px;
+  color: #777777;
+  margin: 0 0 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px 2px;
+  text-align: center;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-calendar .dow {
+  font-size: 13px;
+  font-weight: 600;
+  color: #888888;
+  padding-bottom: 4px;
+}
+
+.phone-calendar .day {
+  padding: 5px 0;
+  border-radius: 8px;
+}
+
+.phone-calendar .day.today {
+  outline: 2px solid #2e9e4f;
+  outline-offset: -2px;
+  font-weight: 700;
+}
+
+.phone-status {
+  min-height: 20px;
+  margin: 14px 4px 0;
+  font-size: 13px;
+  color: #888888;
+  text-align: center;
+}
+
+/* 最下段の注意書き（ウィジェット反映の最大60秒）。 */
+.phone-footnote {
+  margin: 8px 4px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #888888;
+}
+
+.phone-help {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 15px;
+  line-height: 1.9;
+  color: #444444;
+}
