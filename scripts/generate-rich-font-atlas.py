@@ -10,7 +10,9 @@ digits and a few letters (its charset was trimmed for departure times), so
 weekday/month names and Japanese weekday/era kanji are missing. This atlas
 follows the same method (64px em, 4-bit grayscale, RLE + base64) with:
 
-- Noto Sans SemiBold for digits and Latin letters
+- Noto Sans Regular for digits and Latin letters
+  (0.6.31: SemiBold looked too bold on device, so one weight lighter;
+  Noto Sans CJK JP stays Regular, already the regular weight)
   (https://github.com/googlefonts/noto-fonts, OFL-1.1)
 - Noto Sans CJK JP Regular for Japanese weekday/era kanji
   (https://github.com/notofonts/noto-cjk, OFL-1.1)
@@ -18,7 +20,7 @@ follows the same method (64px em, 4-bit grayscale, RLE + base64) with:
 Licence texts live in licenses/. Usage (Pillow required):
 
   python3 scripts/generate-rich-font-atlas.py \
-    --noto-sans NotoSans-SemiBold.ttf \
+    --noto-sans NotoSans-Regular.ttf \
     --noto-cjk-jp NotoSansCJK-Regular.ttc
 """
 
@@ -100,6 +102,9 @@ def main() -> None:
     parser.add_argument("--noto-sans", required=True)
     parser.add_argument("--noto-cjk-jp", required=True)
     parser.add_argument("--out", default="src/rich-font-atlas-data.ts")
+    parser.add_argument(
+        "--out-backend", default="backend/rich-font-atlas-data.mjs"
+    )
     args = parser.parse_args()
 
     latin_font = ImageFont.truetype(args.noto_sans, SIZE)
@@ -120,7 +125,7 @@ def main() -> None:
         " * Pre-rendered glyph atlas data (generated, do not edit by hand).",
         " *",
         " * Glyphs were rendered once at generation time from OFL-licensed fonts:",
-        " * - Noto Sans SemiBold (digits and Latin letters)",
+        " * - Noto Sans Regular (digits and Latin letters)",
         " * - Noto Sans CJK JP Regular (Japanese weekday/era kanji)",
         " * No font files are bundled and nothing is fetched at runtime; only",
         " * these small grayscale bitmaps ship. Licence texts live in licenses/.",
@@ -157,6 +162,33 @@ def main() -> None:
     with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines))
     print(f"wrote {args.out}: {len(glyphs)} glyphs")
+
+    # The widget backend (backend/rich-widget.mjs) renders the same
+    # atlas server-side, so emit the identical data as plain ESM.
+    backend_lines = [
+        "/**",
+        " * Pre-rendered glyph atlas data (generated, do not edit by hand).",
+        " * Identical to src/rich-font-atlas-data.ts; see that file and",
+        " * scripts/generate-rich-font-atlas.py for provenance (OFL fonts:",
+        " * Noto Sans Regular + Noto Sans CJK JP Regular; licence texts",
+        " * live in licenses/).",
+        " */",
+        "",
+        f"export const ATLAS_SIZE = {SIZE}",
+        "",
+        "export const RICH_FONT_ATLAS = {",
+    ]
+    for ch in LATIN_CHARSET + KANJI_CHARSET:
+        g = glyphs[ch]
+        backend_lines.append(
+            f'  "{ch}": {{ a: {g["a"]}, x: {g["x"]}, y: {g["y"]}, '
+            f'w: {g["w"]}, h: {g["h"]}, d: \'{g["d"]}\' }},'
+        )
+    backend_lines.append("}")
+    backend_lines.append("")
+    with open(args.out_backend, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(backend_lines))
+    print(f"wrote {args.out_backend}: {len(glyphs)} glyphs")
 
 
 if __name__ == "__main__":

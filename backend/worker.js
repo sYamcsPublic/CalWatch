@@ -3,9 +3,13 @@
 // デプロイ: npx wrangler deploy（要 Cloudflare ログイン）
 // エンドポイント: GET /calendar / GET /calendar?year=2026&month=12
 // 表示設定はウィジェット config からクエリで渡る
-// （?api=2&appVersion=0.6.30&language=en|ja&weekStart=0|1|6&timeZone=IANA名、
+// （?api=3&appVersion=0.6.31&language=en|ja&weekStart=0|1|6&rich=0|1&timeZone=IANA名、
 // 未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 // 時刻はその現地時間で生成する、0.6.26）。
+
+// ウィジェット用リッチ画像の生成（api=3・rich=1のときだけ使う）。
+// wrangler deploy がこのimportも含めてバンドルする。
+import { renderRichWidgetTilesBase64 } from './rich-widget.mjs'
 
 // タイムゾーン未指定時の既定値。スマホ側がシステム設定のタイムゾーン
 // （IANA名）をウィジェット config 経由で渡すようになったため（0.6.26）、
@@ -338,13 +342,17 @@ function parseTimeZone(value) {
 }
 
 function parseDisplayOptions(searchParams) {
-  // バージョン交渉（0.6.30）: 互換性契約としてのAPI版を宣言した
-  // リクエストだけ新ロジックにする。api未指定・1以下・不正値は
-  // 公開版0.6.29の旧ロジック（dateFormat基準）。将来の未知の
-  // api値（3以上）は、宣言したクライアントが新しい契約を理解する
-  // 前提で、既知の最新（api=2）として扱う。appVersionは診断用の
-  // 併送で、ロジック切替には使わない（版上げのたびに分岐を
-  // 増やさないため）。
+  // バージョン交渉（0.6.30、api=3は0.6.31）: 互換性契約としての
+  // API版を宣言したリクエストだけ新ロジックにする。api未指定・
+  // 1以下・不正値は公開版0.6.29の旧ロジック（dateFormat基準）で、
+  // 応答フィールドも旧版とバイト単位で同じ。api=2（0.6.30）は
+  // 言語設定の表現のみで、画像フィールド自体を返さない。api=3
+  // （0.6.31）は rich=1 宣言時のみウィジェット用リッチ画像
+  // （rich0〜rich3）を返し、rich未指定・0では画像値を空にして
+  // 前回画像を消させる。将来の未知のapi値（4以上）は、宣言した
+  // クライアントが新しい契約を理解する前提で、既知の最新
+  // （api=3）として扱う。appVersionは診断用の併送で、ロジック
+  // 切替には使わない（版上げのたびに分岐を増やさないため）。
   const apiRaw = searchParams.get('api')
   const api = apiRaw !== null && /^\d+$/.test(apiRaw) ? Number(apiRaw) : 1
   const legacyDateFormatRaw = searchParams.get('dateFormat')
@@ -354,7 +362,10 @@ function parseDisplayOptions(searchParams) {
   const language = searchParams.get('language')
   const weekStart = Number(searchParams.get('weekStart'))
   return {
-    api: api >= 2 ? 2 : 1,
+    api: api >= 3 ? 3 : api >= 2 ? 2 : 1,
+    // リッチ画像はapi=3でrich=1を宣言したときだけ。api=2以下に
+    // richパラメータが混ざっても無視する（旧版の表示を変えない）。
+    rich: api >= 3 && searchParams.get('rich') === '1',
     appVersion: searchParams.get('appVersion') || null,
     dateFormat: legacyDateFormat,
     language:
@@ -416,7 +427,7 @@ function generateCalendar(year, month, options) {
     monthLineInWideColumn(monthLine, baseMonthLine),
     ...columns[3].split('\n').map((line) => MONTH_COLUMN_LINE_PREFIX + line),
   ].join('\n')
-  return {
+  const plain = {
     // ダッシュボードは年月のみ（年月日曜時分の行はなし）。
     // タップ時全画面は年月日曜時分1行＋水曜列先頭行の年月。
     header: centerMonthLine(monthLine, 322, baseMonthLine),
@@ -425,6 +436,39 @@ function generateCalendar(year, month, options) {
     headerExpanded: centerDateLine(dateLine, 576),
     ecol0: columns[0], ecol1: columns[1], ecol2: columns[2], ecol3,
     ecol4: columns[4], ecol5: columns[5], ecol6: columns[6],
+  }
+  // api=2以下（公開版0.6.29・0.6.30）には画像フィールド自体を
+  // 返さず、旧応答とバイト単位で同じにする。
+  if (displayOptions.api < 3) return plain
+  if (!displayOptions.rich) {
+    // リッチOFF: プレーン表示のまま、画像値は空にして前回画像を
+    // 消させる（公式ドキュメント: 欠落・不正な画像値は前回画像を
+    // 消す）。静的レイアウトの画像コンテナは空のままになる。
+    return { ...plain, rich0: '', rich1: '', rich2: '', rich3: '' }
+  }
+  // リッチON（api=3・rich=1）: カレンダー本体は200×200px画像
+  // タイル4枚（カード／全画面で同一bindingを共有）。テキストは
+  // タップ時全画面の日付行だけ残し、他は空にする（年月行は
+  // 画像内にある）。生成は60秒間隔の取得時だけで毎秒ではない。
+  const tiles = renderRichWidgetTilesBase64({
+    year,
+    month,
+    today,
+    language: displayOptions.language,
+    weekStart: displayOptions.weekStart,
+    monthLine,
+    weekdayLabels: [0, 1, 2, 3, 4, 5, 6].map((dow) =>
+      weekdayLabel(dow, displayOptions.language)
+    ),
+  })
+  return {
+    header: '',
+    col0: '', col1: '', col2: '', col3: '',
+    col4: '', col5: '', col6: '',
+    headerExpanded: plain.headerExpanded,
+    ecol0: '', ecol1: '', ecol2: '', ecol3: '',
+    ecol4: '', ecol5: '', ecol6: '',
+    rich0: tiles[0], rich1: tiles[1], rich2: tiles[2], rich3: tiles[3],
   }
 }
 

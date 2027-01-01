@@ -11,26 +11,37 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.30` (Beta)
+- Current version: `0.6.31` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
 - Privacy: the widget fetches calendar text from the developer's backend
   (`calwatch-backend.syamcspublic.workers.dev`), sending only display
-  settings (language, week start, time zone name) as query parameters.
+  settings (language, week start, rich calendar on/off, time zone
+  name) as query parameters.
   No schedule or personal data is collected. On first install the widget
   uses Asia/Tokyo until you open the app once.
   プライバシー：ウィジェットは開発者のバックエンド
   （`calwatch-backend.syamcspublic.workers.dev`）からカレンダー文字列を
-  取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
+  取得し、表示設定（言語・週開始・リッチ表示のオン／オフ・
+  タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.31: rich calendar now also covers the widget card and expanded
+  view (backend-generated 200×200px image, same toggle, default off),
+  with the device-feedback design fixes: no rules, a thinner font
+  (Noto Sans Regular instead of SemiBold), and today's ellipse
+  outline kept inside its cell. The Language setting moved from the
+  top of the phone screen to directly below the calendar preview.
+  The backend contract is now `api=3`; `api=2` (0.6.30) and
+  undeclared (published 0.6.29) requests keep their exact previous
+  responses.
 - 0.6.30: replaced Date Format with a top-level Language setting
   (English / Japanese). English shows `Sat, 3 Apr 2027 07:03:08` and
   `Apr 2027`; Japanese keeps the previous Wareki expression. Old saved
   Date Format values migrate (Wareki → Japanese, others → English).
   Added an optional rich calendar prototype (default off) that draws the
-  plugin calendar as an image; the widget stays plain text. `app.json`
+  plugin calendar as an image. `app.json`
   now carries `tagline` / `description` listing text, and `npm test`
   runs the regression tests.
 - 0.6.29: declared `min_app_version: 2.5.0`, bilingual network permission
@@ -47,8 +58,8 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 Plain glasses views use the fixed system font, half-width characters, and
 `[28]`-style brackets around today. The optional rich calendar prototype
-(plugin only, default off) draws the grid as an image instead. There is
-no holiday display.
+(default off) draws the plugin and widget grids as images instead. There
+is no holiday display.
 
 | Surface | Size | Header | Notes |
 |---|---|---|---|
@@ -101,9 +112,9 @@ header position keeps its own long-standing key
 
 | Setting | Values | Applies to |
 |---|---|---|
-| Language | English / Japanese | Top-level setting, first on the phone screen. Weekday, month name, month line, date line, and glasses menu wording everywhere; see below |
+| Language | English / Japanese | Top-level setting, directly below the calendar preview on the phone screen. Weekday, month name, month line, date line, and glasses menu wording everywhere; see below |
 | Header Position | 7 positions (see above) | Plugin header-only view |
-| Rich Calendar (Prototype) | On / Off (default Off) | Plugin calendar body only; widget and header-only view stay plain text |
+| Rich Calendar (Prototype) | On / Off (default Off) | Plugin and widget (card + expanded) calendar bodies; header-only view stays plain text |
 | Week Starts On | Sunday / Monday / Saturday | Phone preview, plugin, widget card, expanded view |
 | Scroll Lock | On / Off | While on, scrolling on the glasses changes neither the month nor the header position |
 | Time Zone | Auto (System) / Tokyo / Singapore / London / Paris-Berlin / New York / Chicago / Los Angeles / Honolulu / Sydney / UTC | Phone preview, plugin, widget card, expanded view. Phone screen only; not in the glasses menu |
@@ -138,34 +149,54 @@ for runtimes without Japanese calendar support.
 ### Rich calendar prototype
 
 Rich Calendar (default off, phone setting and glasses menu) draws the
-plugin calendar body — month line, weekday row, and the six week rows —
-as an image: a circled today instead of `[28]` brackets, dimmed weekend
-columns, and faint rules. The header clock stays plain text and updates
-every second; the image is regenerated and sent only when the month,
-settings, or date change, never per second. If the glasses reject the
-image page, the plugin falls back to the plain text page.
+calendar body — month line, weekday row, and the six week rows — as an
+image: today circled by an ellipse outline inside its cell instead of
+`[28]` brackets, dimmed weekend columns, and no rules. It covers the
+plugin and, since 0.6.31, the widget card and expanded view. The
+header clock stays plain text (per second in the plugin, to the minute
+in the expanded view), and the header-only view stays plain text so its
+position cycle is unchanged. The phone preview follows the same design
+(dimmed weekends, ellipse today) while rich is on.
 
-Measured limits behind the scope (pinned in `tests/calwatch.test.mjs`):
+Measured limits behind the design (pinned in `tests/calwatch.test.mjs`):
 
-- The grid area is 322×224px. Plugin image containers allow at most
-  288×144px and 4 per view, so the canvas is split into four 161×112px
-  tiles (2×2) plus header and input-capture text containers: 6
-  containers total, versus 8 text containers in plain mode.
-- Each tile is an 18,212-byte grayscale PNG (stored DEFLATE, no
-  compression), 72,848 bytes for all four, sent only on change.
-- The widget stays plain text: widget image containers are at most
-  100×100px × 4, reaching only 200×200px — short of the 322×224px grid
-  in both dimensions — and the widget layout is a static declaration, so
-  adding image containers there would also change the default plain
-  mode. The header-only view also stays plain text so its position
-  cycle is unchanged.
+- Plugin: the grid area is 322×224px. Plugin image containers allow at
+  most 288×144px and 4 per view, so the canvas is split into four
+  161×112px tiles (2×2) plus header and input-capture text containers:
+  6 containers total, versus 8 text containers in plain mode. Each
+  tile is an 18,212-byte grayscale PNG (stored DEFLATE, no
+  compression), 72,848 bytes for all four, regenerated and sent only
+  when the month, settings, or date change, never per second. If the
+  glasses reject the image page, the plugin falls back to plain text.
+- Widget: image containers are at most 100×100px × 4 per view, reaching
+  only 200×200px — short of the 322×224px grid — so the widget draws a
+  dedicated 200×200px canvas (column pitch about 28.6px; day digits at
+  19px stay close to the plain 20px system font). The layout declares
+  the plain 8 text containers plus 4 image containers (`rich0`–`rich3`,
+  12 total) in each view; card and expanded share the same container
+  names and binding, so the response carries one set of four tiles.
+  Rich on: the backend generates the tiles (base64 PNG) and empties the
+  calendar text, keeping only the expanded date line. Rich off: plain
+  text as before, with empty image values, which the Even app treats
+  as clearing the previous image (official widget documentation).
+  Generation happens on the widget's 60-second fetch, never per
+  second. Measured response sizes: about 1.2KB plain, 54,605 bytes
+  rich (four 10,168-byte tiles, 54,240 base64 characters), both far
+  below the 256KB widget limit. `defaultData` in the manifest is a
+  rich sample (December 2026, today the 28th) so the store preview
+  shows the rich design; live data replaces it on the first fetch.
 - Glyphs come from a pre-rendered atlas generated from OFL fonts (Noto
-  Sans SemiBold and Noto Sans CJK JP; see `licenses/` and
+  Sans Regular and Noto Sans CJK JP Regular; see `licenses/` and
   `scripts/generate-rich-font-atlas.py`), following the Next Ride atlas
-  method. That atlas itself only carries digits and a few letters, so it
-  could not render weekday/month names or Japanese kanji. No font file
-  ships and nothing is fetched at runtime; the atlas data is text
-  (base64), so it travels through the normal source push.
+  method. SemiBold (0.6.30) looked too bold on device, so 0.6.31 uses
+  Regular; CJK was already Regular. That Next Ride atlas itself only
+  carries digits and a few letters, so it could not render
+  weekday/month names or Japanese kanji. No font file ships and
+  nothing is fetched at runtime; the atlas data is text (base64), so it
+  travels through the normal source push. The backend carries an
+  identical copy (`backend/rich-font-atlas-data.mjs`) and renders with
+  `backend/rich-widget.mjs`; tests pin backend and plugin-side widget
+  rendering to identical PNG bytes.
 
 ### Time zone
 
@@ -206,14 +237,16 @@ CalWatch/
 │   ├── phone-ui.ts           # Phone settings screen (Even app WebView)
 │   ├── phone.css             # Phone screen styles
 │   ├── settings.ts           # Shared settings, language expressions, Wareki era handling
-│   ├── rich-calendar.ts      # Rich calendar prototype: atlas rendering, PNG tiles
+│   ├── rich-calendar.ts      # Rich calendar: atlas rendering, plugin/widget PNG tiles
 │   └── rich-font-atlas-data.ts # Generated glyph atlas (base64 text)
 ├── public/widget/
-│   ├── layout.json           # Widget card / expanded layout (header + 7 column containers)
+│   ├── layout.json           # Widget layout (8 text + 4 rich image containers per view)
 │   ├── manifest.json         # Widget data source, bindings, config, preview defaultData
 │   └── icon.png              # Widget icon (24×24)
 ├── backend/
 │   ├── worker.js             # Calendar generation API (Cloudflare Workers, production)
+│   ├── rich-widget.mjs       # Widget rich image generation (backend)
+│   ├── rich-font-atlas-data.mjs # Generated glyph atlas copy for the backend
 │   └── server.cjs            # Same responses in Node, for local checks
 ├── scripts/
 │   ├── make-listing-icon.mjs # Generates the Even Hub listing icon
@@ -245,36 +278,42 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=2&appVersion=0.6.30&language=en|ja&weekStart=0|1|6
+    ?api=3&appVersion=0.6.31&language=en|ja&weekStart=0|1|6&rich=0|1
     &timeZone=America/New_York
 ```
 
 - The response contains `header` / `col0`–`col6` for the card and
   `headerExpanded` / `ecol0`–`ecol6` for the expanded view. Column strings
   are identical between the two; the expanded header adds the date and time.
+  `api=3` responses also carry `rich0`–`rich3` (base64 PNG tiles when
+  rich is on, empty strings when off).
 - `?year=2026&month=12` is also accepted for manual checks. Missing or
   invalid values fall back to the defaults (English, Sunday start,
   `Asia/Tokyo`). The `timeZone` value is validated with `Intl` before
-  use. The response is about 1.1KB, far below the 256KB widget limit.
-- Version negotiation (0.6.30): the widget declares `api=2`, the
-  compatibility contract for the display logic, plus `appVersion` for
-  diagnostics. The backend switches logic on `api` only, so a version
-  bump that does not change the contract needs no backend branch.
-  Requests without `api` (the published 0.6.29 widget, which sends the
-  legacy `dateFormat=ymd|mdy|wareki`) keep the exact 0.6.29
-  expressions, so deploying the backend ahead of the app release never
-  changes what existing users see. Unknown future `api` values clamp
-  to the newest known contract. Only a declared `api=2` request gets
-  the language-based expressions.
+  use. The response is about 1.2KB plain and 54,605 bytes rich, far
+  below the 256KB widget limit.
+- Version negotiation (0.6.30, `api=3` in 0.6.31): the widget declares
+  `api`, the compatibility contract for the display logic, plus
+  `appVersion` for diagnostics. The backend switches logic on `api`
+  only, so a version bump that does not change the contract needs no
+  backend branch. Requests without `api` (the published 0.6.29 widget,
+  which sends the legacy `dateFormat=ymd|mdy|wareki`) keep the exact
+  0.6.29 expressions and response fields, byte for byte. `api=2`
+  (0.6.30) gets the language-based expressions and no image fields,
+  even if `rich=1` is mixed in. Only `api=3` with `rich=1` gets rich
+  image tiles. Deploying the backend ahead of the app release therefore
+  never changes what existing users see. Unknown future `api` values
+  clamp to the newest known contract.
 - Settings reach the widget through the official config mechanism:
   `manifest.json` declares `config.source.localStorage` entries that the
   Even app passes as query parameters. The app mirrors the values into
   `calwatch.widget.api` / `calwatch.widget.appVersion` /
   `calwatch.widget.language` / `calwatch.widget.weekStart` /
-  `calwatch.widget.timeZone` for this purpose. The config entries are not
+  `calwatch.widget.richCalendar` / `calwatch.widget.timeZone` for this
+  purpose. The config entries are not
   `required`, so the widget still loads with defaults before the app has
   ever been opened; until the updated app has been opened once and
-  mirrored `api=2`, the widget keeps the legacy expressions, which is
+  mirrored `api=3`, the widget keeps the previous expressions, which is
   the safe side of the negotiation.
 - The endpoint handles no personal data. Do not bundle secrets or API keys
   into the `.ehpk` package.
@@ -286,10 +325,11 @@ without deploying.
 ### Text layout on the glasses
 
 The plain glasses text is a fixed system font (size 20, line height 28px,
-top-left aligned); custom fonts are not available for text. Widget image
-containers (max 100×100px, at most 4 per view) cannot cover a whole
-calendar, so the widget grid is drawn as text. The plugin rich prototype
-is the one image exception (see above).
+top-left aligned); custom fonts are not available for text. The rich
+prototype is the image exception: the plugin covers its 322×224px grid
+with four 161×112px tiles, and the widget, whose image containers are
+max 100×100px and at most 4 per view, draws a dedicated 200×200px
+canvas (see above).
 
 - Each weekday column is its own text container: 7 columns plus the header
   use all 8 containers allowed per view. Column pitch is 46px
@@ -345,7 +385,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.30 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.31 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:
@@ -409,9 +449,9 @@ it needs no version bump, pack, upload, or promotion.
 | Item | Limit |
 |---|---|
 | Widget refresh interval | Minimum 60 seconds (this app uses 60) |
-| Text containers | At most 8 per view (plain views use exactly 8; rich plugin uses 2 text + 4 image) |
+| Text containers | At most 8 per view (widget views declare 8 text + 4 image; rich plugin uses 2 text + 4 image) |
 | Image containers | At most 4 per view; plugin max 288×144px each, widget max 100×100px each |
-| Widget response | At most 256KB (this app: about 1.1KB) |
+| Widget response | At most 256KB (this app: about 1.2KB plain, 54,605 bytes rich) |
 | Widget endpoint | HTTPS required for release packages |
 | Font | Fixed system font, size 20, line height 28px for text; rich prototype uses a pre-rendered glyph atlas |
 
@@ -423,5 +463,5 @@ collected or sent anywhere.
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE)
 file for details. The rich calendar glyph atlas was rendered from OFL
-fonts (Noto Sans SemiBold, Noto Sans CJK JP); their licence texts are in
+fonts (Noto Sans Regular, Noto Sans CJK JP Regular); their licence texts are in
 `licenses/`.

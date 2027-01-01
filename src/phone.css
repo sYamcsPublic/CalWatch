@@ -194,6 +194,27 @@ body {
   font-weight: 700;
 }
 
+/* リッチ表示中のプレビュー追随（0.6.31）: 罫線なし・細めの字・
+   週末減光・今日はセル内の楕円囲み。グラス側リッチ意匠と同じ。 */
+.phone-calendar.rich {
+  font-weight: 400;
+}
+
+.phone-calendar.rich .dow {
+  font-weight: 400;
+}
+
+.phone-calendar.rich .weekend {
+  opacity: 0.45;
+}
+
+.phone-calendar.rich .day.today {
+  outline: 2px solid #2e9e4f;
+  outline-offset: -3px;
+  border-radius: 999px;
+  font-weight: 400;
+}
+
 .phone-status {
   min-height: 20px;
   margin: 14px 4px 0;

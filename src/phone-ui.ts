@@ -11,12 +11,15 @@
 //   一行目=年月日曜時分秒、二行目=年月。表現は言語設定に従う
 //   （0.6.30。en: Sat, 3 Apr 2027 07:03:08 / Apr 2027、
 //   ja: 2027/4/3(土)7:03:08 / 令和9年4月）。
-// - 言語設定は最上位のセクションに置く（0.6.30、旧 Date Format を
-//   廃止）。固定見出しは英語先・日本語後の和英併記のままで、
-//   プレビューとグラス表示が単一言語で切り替わる。
-// - リッチ表示（既定OFF）の切替もここに置く。対象はプラグインの
-//   カレンダー本体だけで、ウィジェットとヘッダーのみ表示は
-//   プレーンテキストのままであることを注記する。
+// - 言語設定はカレンダープレビューの直下のセクションに置く
+//   （0.6.30で旧 Date Format を廃止し最上位にしたが、実機確認で
+//   0.6.31にカレンダー表示の直下へ移した）。固定見出しは英語先・
+//   日本語後の和英併記のままで、プレビューとグラス表示が単一言語で
+//   切り替わる。
+// - リッチ表示（既定OFF）の切替もここに置く。対象はプラグインと
+//   ウィジェット（カード／タップ時全画面）のカレンダーで、
+//   ヘッダーのみ表示はプレーンテキストのままであることを注記する。
+//   プレビューもリッチ意匠（週末減光・今日の楕円囲み）に追随する。
 // - 設定変更は上部のカレンダープレビューへ即時反映する。main.ts の
 //   ハンドラが updateSettings を呼び、applySettings がプレビューを
 //   作り直す（0.6.24。以前はスマホ側で変えてもプレビューが古い
@@ -109,14 +112,30 @@ function renderCalendarPreview(
   const firstDay = new Date(year, month - 1, 1).getDay()
   const offset = (firstDay - settings.weekStart + 7) % 7
   const daysInMonth = new Date(year, month, 0).getDate()
+  // リッチ表示中はプレビューもリッチ意匠に寄せる（週末減光・
+  // 今日の楕円囲み・罫線なし、phone.css の .rich）。
+  parts.grid.className = settings.richCalendar
+    ? 'phone-calendar rich'
+    : 'phone-calendar'
   const cells: HTMLElement[] = []
   for (let col = 0; col < 7; col++) {
     const dow = (settings.weekStart + col) % 7
-    cells.push(el('div', 'dow', weekdayLabel(dow, settings.language)))
+    const weekend = dow === 0 || dow === 6
+    cells.push(
+      el(
+        'div',
+        weekend ? 'dow weekend' : 'dow',
+        weekdayLabel(dow, settings.language)
+      )
+    )
   }
   for (let i = 0; i < offset; i++) cells.push(el('div', 'day', ''))
   for (let day = 1; day <= daysInMonth; day++) {
-    cells.push(el('div', day === today ? 'day today' : 'day', String(day)))
+    const dow = (settings.weekStart + ((offset + day - 1) % 7)) % 7
+    const weekend = dow === 0 || dow === 6
+    const className =
+      'day' + (day === today ? ' today' : '') + (weekend ? ' weekend' : '')
+    cells.push(el('div', className, String(day)))
   }
   parts.grid.replaceChildren(...cells)
 }
@@ -139,7 +158,7 @@ export function initPhoneUi(
 
   const main = el('main', 'phone-main')
 
-  // --- Language / 言語（最上位、0.6.30） ---
+  // --- Language / 言語（カレンダー表示の直下、0.6.31で移動） ---
   const languageSection = el('section', 'phone-section')
   languageSection.append(el('h2', undefined, 'Language / 言語'))
   const languageCard = el('div', 'phone-card')
@@ -219,10 +238,10 @@ export function initPhoneUi(
     el(
       'small',
       undefined,
-      'Draws the plugin calendar as an image with a circled today and ' +
-        'dimmed weekends. The widget and the header-only view stay plain ' +
-        'text. / プラグインのカレンダーを画像で描き、今日を円で囲んで' +
-        '週末を少し暗くします。ウィジェットとヘッダーのみ表示は' +
+      'Draws the plugin and widget calendars as images with a circled ' +
+        'today and dimmed weekends. The header-only view stays plain ' +
+        'text. / プラグインとウィジェットのカレンダーを画像で描き、' +
+        '今日を円で囲んで週末を少し暗くします。ヘッダーのみ表示は' +
         'プレーンテキストのままです。'
     )
   )
@@ -359,9 +378,10 @@ export function initPhoneUi(
       '注意：ウィジェットへの反映には最大60秒ほどかかる場合があります。'
   )
 
+  // 言語設定はカレンダー表示の直下（0.6.31、実機確認での是正）。
   main.append(
-    languageSection,
     calendarSection,
+    languageSection,
     displaySection,
     controlSection,
     helpSection,

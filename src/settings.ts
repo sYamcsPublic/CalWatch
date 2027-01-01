@@ -18,18 +18,22 @@
 //   ymd / mdy → English。保存し直すときは dateFormat を書かない。
 //   壊れた値・未知の値は既定値（English）へ落とし、起動を壊さない。
 //
-// リッチ表示（0.6.30試作）:
-// - 既定OFF（プレーンテキスト）。ONのときプラグインのカレンダー本体だけを
-//   画像で描く（src/rich-calendar.ts）。ウィジェット（カード／タップ時
-//   全画面）とヘッダーのみ表示はプレーンのまま。理由は README の
-//   「Rich calendar prototype」参照（ウィジェット画像は最大100×100px×4個で
-//   322×224pxのグリッドを覆えず、静的レイアウトへ画像コンテナを足すと
-//   プレーンモードの宣言まで変わってしまうため）。
+// リッチ表示（0.6.30試作、0.6.31でウィジェットへ拡張）:
+// - 既定OFF（プレーンテキスト）。ONのときプラグインのカレンダー本体と
+//   ウィジェット（カード／タップ時全画面）を画像で描く
+//   （src/rich-calendar.ts、ウィジェットはバックエンド生成）。
+//   ヘッダーのみ表示はプレーンのまま（位置循環を変えないため）。
+//   ウィジェット画像は最大100×100px×4個のため200×200pxの専用
+//   キャンバスで、静的レイアウトにはプレーン用テキスト8個と
+//   画像4個を併記し、応答側でどちらか一方を空にして切り替える
+//   （OFF時は画像値を空にして前回画像を消す。公式ドキュメントの
+//   「欠落・不正な画像値は前回画像を消す」仕様）。詳細は README の
+//   「Rich calendar prototype」参照。
 //
 // ウィジェットへの反映:
 // ウィジェットのデータ取得はEvenアプリが行うため、設定JSONそのものは
 // 渡せない。公式の config 方式（manifest.json の config.source.localStorage
-// → data.request.query）で渡すため、language / weekStart と、実効
+// → data.request.query）で渡すため、language / weekStart / rich と、実効
 // タイムゾーン（IANA名、例: Asia/Tokyo）は単独キーにもミラー保存する
 // （main.ts の saveSettings）。required にはしない（未保存でも
 // ウィジェットが既定値で取得できるようにするため）。
@@ -51,7 +55,7 @@ export type WeekStart = 0 | 1 | 6
 export interface CalWatchSettings {
   /** 表示言語。曜日・月名・年月行・日付行・グラスメニューを決める。 */
   language: Language
-  /** リッチ表示（プラグインのカレンダー本体を画像描画）。既定OFF。 */
+  /** リッチ表示（プラグイン＋ウィジェットのカレンダーを画像描画）。既定OFF。 */
   richCalendar: boolean
   /** スクロールロック中は月送り・位置循環のスクロールを受け付けない。 */
   scrollLocked: boolean
@@ -72,6 +76,7 @@ export const WIDGET_WEEK_START_KEY = 'calwatch.widget.weekStart'
 export const WIDGET_TIME_ZONE_KEY = 'calwatch.widget.timeZone'
 export const WIDGET_API_KEY = 'calwatch.widget.api'
 export const WIDGET_APP_VERSION_KEY = 'calwatch.widget.appVersion'
+export const WIDGET_RICH_KEY = 'calwatch.widget.richCalendar'
 
 /**
  * バックエンドとの互換性契約としてのAPI版（0.6.30で導入）。
@@ -79,10 +84,13 @@ export const WIDGET_APP_VERSION_KEY = 'calwatch.widget.appVersion'
  * 上げる。バックエンドは api を宣言したリクエストだけ新ロジックに
  * し、未宣言（公開版0.6.29以前）は旧表現のまま返すため、
  * バックエンドを先行デプロイしても既存ユーザーの表示は変わらない。
+ * api=2 は言語設定の表現（0.6.30）、api=3 はウィジェットの
+ * リッチ画像（rich宣言と rich0〜rich3 応答フィールド、0.6.31）。
+ * api=2 のクライアントには画像フィールド自体を返さない。
  */
-export const BACKEND_API_VERSION = '2'
+export const BACKEND_API_VERSION = '3'
 /** 診断用の併送。バックエンドのロジック切替には使わない。 */
-export const APP_VERSION = '0.6.30'
+export const APP_VERSION = '0.6.31'
 
 /**
  * スマホのシステム設定のタイムゾーン（IANA名、例: Asia/Tokyo、

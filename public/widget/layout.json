@@ -1,7 +1,44 @@
 {
   "card": {
-    "containerTotalNum": 8,
-    "imageObject": [],
+    "containerTotalNum": 12,
+    "imageObject": [
+      {
+        "containerID": 9,
+        "containerName": "rich0",
+        "height": 100,
+        "width": 100,
+        "xPosition": 76,
+        "yPosition": 44,
+        "zOrderIndex": 1
+      },
+      {
+        "containerID": 10,
+        "containerName": "rich1",
+        "height": 100,
+        "width": 100,
+        "xPosition": 176,
+        "yPosition": 44,
+        "zOrderIndex": 1
+      },
+      {
+        "containerID": 11,
+        "containerName": "rich2",
+        "height": 100,
+        "width": 100,
+        "xPosition": 76,
+        "yPosition": 144,
+        "zOrderIndex": 1
+      },
+      {
+        "containerID": 12,
+        "containerName": "rich3",
+        "height": 100,
+        "width": 100,
+        "xPosition": 176,
+        "yPosition": 144,
+        "zOrderIndex": 1
+      }
+    ],
     "textObject": [
       {
         "containerID": 1,
@@ -86,8 +123,45 @@
     ]
   },
   "expanded": {
-    "containerTotalNum": 8,
-    "imageObject": [],
+    "containerTotalNum": 12,
+    "imageObject": [
+      {
+        "containerID": 9,
+        "containerName": "rich0",
+        "height": 100,
+        "width": 100,
+        "xPosition": 188,
+        "yPosition": 44,
+        "zOrderIndex": 1
+      },
+      {
+        "containerID": 10,
+        "containerName": "rich1",
+        "height": 100,
+        "width": 100,
+        "xPosition": 288,
+        "yPosition": 44,
+        "zOrderIndex": 1
+      },
+      {
+        "containerID": 11,
+        "containerName": "rich2",
+        "height": 100,
+        "width": 100,
+        "xPosition": 188,
+        "yPosition": 144,
+        "zOrderIndex": 1
+      },
+      {
+        "containerID": 12,
+        "containerName": "rich3",
+        "height": 100,
+        "width": 100,
+        "xPosition": 288,
+        "yPosition": 144,
+        "zOrderIndex": 1
+      }
+    ],
     "textObject": [
       {
         "containerID": 1,

@@ -40,9 +40,12 @@
 //
 //
 // 表示はバックエンドに依存せず、このファイル内で生成する。
-// 今日は [17] の括弧強調（リッチ表示では明るい円＋暗い数字）、
+// 今日は [17] の括弧強調（リッチ表示ではセル内の楕円囲み）、
 // ヘッダーは年月日時分秒を毎秒更新する。0.6.30で言語設定
 // （English／日本語）を最上位にし、リッチ表示の試作を追加した。
+// 0.6.31でリッチ表示はウィジェット（カード／タップ時全画面、
+// バックエンド生成）にも広がり、意匠を是正した（罫線なし・
+// 細いフォント・楕円囲みはセル内）。
 // 操作案内と「今日の日付」パネルは廃止。月送りは保存せず、
 // ダッシュボード表示とは連動しない（ダッシュボードは常に今月）。
 //
@@ -70,6 +73,7 @@ import {
   WIDGET_API_KEY,
   WIDGET_APP_VERSION_KEY,
   WIDGET_LANGUAGE_KEY,
+  WIDGET_RICH_KEY,
   WIDGET_TIME_ZONE_KEY,
   WIDGET_WEEK_START_KEY,
   centerDateLine,
@@ -401,6 +405,13 @@ async function saveSettings(): Promise<void> {
     await bridge.setLocalStorage(WIDGET_API_KEY, BACKEND_API_VERSION)
     await bridge.setLocalStorage(WIDGET_APP_VERSION_KEY, APP_VERSION)
     await bridge.setLocalStorage(WIDGET_LANGUAGE_KEY, settings.language)
+    // リッチ表示もウィジェットへ渡す（0.6.31、api=3契約）。
+    // ONのときだけバックエンドが画像タイルを返し、OFFでは
+    // 画像値を空にして前回画像を消す。
+    await bridge.setLocalStorage(
+      WIDGET_RICH_KEY,
+      settings.richCalendar ? '1' : '0'
+    )
     await bridge.setLocalStorage(
       WIDGET_WEEK_START_KEY,
       String(settings.weekStart)
@@ -502,7 +513,7 @@ function buildContainers() {
   ]
 }
 
-// リッチ表示（0.6.30試作、既定OFF）: カレンダー本体だけを画像タイル
+// リッチ表示（0.6.30試作、既定OFF）: プラグインのカレンダー本体を画像タイル
 // 4枚（161×112px、プラグイン画像上限288×144px・4個以内）で描く。
 // ヘッダー（毎秒の時計）はテキストのまま。入力は全面の透明な
 // テキストコンテナが受け取る。コンテナはテキスト2＋画像4＝6個で、

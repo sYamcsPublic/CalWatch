@@ -1,26 +1,41 @@
-// リッチ表示（0.6.30試作）: プラグインのカレンダー本体を画像で描く。
+// リッチ表示（0.6.30試作、0.6.31でウィジェットへ拡張）:
+// カレンダー本体を画像で描く。既定OFFで、スマホ設定とグラス
+// メニューで切り替える。
 //
 // 方式は Next Ride の知見を踏襲する: 事前レンダリングしたグリフ
 // アトラス（rich-font-atlas-data.ts、OFLフォント由来）を実行時に
 // ブリットしてグレースケールPNGを作る。フォントファイルも
 // ネットワーク取得もない。Next Ride の Inter SemiBold アトラスは
 // 数字と一部の文字だけ（出発時刻用に絞った文字集合）で曜日・月名・
-// 日本語の漢字が無いため、同じ方式で Noto Sans SemiBold +
-// Noto Sans CJK JP から生成し直した（scripts/generate-rich-font-atlas.py）。
+// 日本語の漢字が無いため、同じ方式で Noto Sans Regular +
+// Noto Sans CJK JP Regular から生成した
+// （scripts/generate-rich-font-atlas.py。0.6.30の SemiBold は実機で
+// ボールド過ぎたため 0.6.31 で一段細くした。CJK は元々 Regular）。
 //
-// 範囲と上限（実測・設計メモは README「Rich calendar prototype」）:
-// - 対象はプラグインのカレンダー本体だけ。ヘッダー（毎秒の時計）は
-//   テキストのままで、画像化は月送り・設定変更・日付変更のときだけ。
-//   毎秒の画像生成・送信はしない。
-// - キャンバスはプレーン表示のグリッド領域と同じ 322×224px
-//   （x=127, y=46）。プラグインの画像コンテナ上限 288×144px・4個に
-//   収まるよう 161×112px のタイル4枚（2×2）に割る。
-// - ウィジェット（カード／タップ時全画面）はプレーンのまま。
-//   ウィジェット画像は最大100×100px×4個＝200×200pxまでで
-//   322×224pxのグリッドを覆えず、静的レイアウトへ画像コンテナを
-//   足すと既定OFFのプレーンモードの宣言まで変わるため。
-// - PNGは無圧縮DEFLATE（stored blocks）で、タイル1枚あたり
-//   約18KB、4枚で約72KB。月送り等のときだけ送る。
+// 範囲と上限:
+// - プラグイン: キャンバスはプレーン表示のグリッド領域と同じ
+//   322×224px（x=127, y=46）。プラグインの画像コンテナ上限
+//   288×144px・4個に収まるよう 161×112px のタイル4枚（2×2）。
+//   ヘッダー（毎秒の時計）はテキストのままで、画像化は月送り・
+//   設定変更・日付変更のときだけ。毎秒の画像生成・送信はしない。
+// - ウィジェット（カード／タップ時全画面、0.6.31）: 画像は
+//   1ビュー最大4個・各100×100px以内（公式ドキュメント）なので
+//   200×200px（100×100タイル2×2）が上限。322×224pxのグリッドを
+//   そのままは覆えないため、ウィジェット専用に詰めた 200×200px
+//   キャンバスを別に描く（列ピッチ約28.6pxでも日付数字は19pxで
+//   プレーンの20pxとほぼ同じ大きさを保てる）。生成はバックエンド
+//   （backend/rich-widget.mjs、同じアトラス・同じ描画で、テストで
+//   バイト一致を固定）。ここのウィジェット描画はその正本で、
+//   プラグイン自体は使わない。更新はウィジェットの60秒間隔で、
+//   毎秒生成にはならない。カード／全画面は同じタイルを共有し
+//   （layout.json の同名コンテナ＋同一binding）、応答に載るのは
+//   4枚分だけ。
+// - 意匠（0.6.31是正）: 罫線なし、週末減光は維持、今日はセル内に
+//   収まる楕円の輪郭で囲む（0.6.30の明るい円盤は2桁数字が
+//   はみ出して見えた）。OFF時はプレーンテキストのまま。
+// - PNGは無圧縮DEFLATE（stored blocks）。プラグインのタイルは
+//   1枚約18KB・4枚約72KB（月送り等のときだけ送信）、ウィジェット
+//   のタイルは1枚約10KB・base64で4枚約54KB（応答256KB以内）。
 
 import { ATLAS_SIZE, RICH_FONT_ATLAS, type AtlasGlyph } from './rich-font-atlas-data.ts'
 import { formatMonthLine, weekdayLabel, type Language, type WeekStart } from './settings.ts'
@@ -34,6 +49,24 @@ export const RICH_CANVAS = {
   tileHeight: 112,
   columns: 7,
   columnPitch: 46,
+} as const
+
+/**
+ * ウィジェット用キャンバス（0.6.31）。画像上限100×100px×4個から
+ * 200×200pxが最大で、カード（352×288）では x=76、タップ時全画面
+ * （576×288）では x=188、どちらも y=44 に置く（layout.json）。
+ * タイル名 rich0〜rich3 は両ビュー共通で、同じbindingを共有する。
+ */
+export const RICH_WIDGET_CANVAS = {
+  width: 200,
+  height: 200,
+  tileWidth: 100,
+  tileHeight: 100,
+  columns: 7,
+  columnPitch: 200 / 7,
+  cardX: 76,
+  expandedX: 188,
+  y: 44,
 } as const
 
 export interface RichTile {
@@ -263,16 +296,99 @@ export interface RichCalendarInput {
   weekStart: WeekStart
 }
 
-/**
- * Render the month grid (month line, weekday row, six week rows) into the
- * 322x224 framebuffer. Weekend columns are dimmer, today is a bright disc
- * with a dark digit, and faint rules separate the weekday row and columns.
- * Row count is always six so the layout never shifts between months.
- */
-export function renderRichCalendarFramebuffer(
-  input: RichCalendarInput
+interface RichMetrics {
+  width: number
+  height: number
+  columnPitch: number
+  monthFontPx: number
+  monthBaselineY: number
+  weekdayFontPx: number
+  weekdayFontPxJa: number
+  weekdayBaselineY: number
+  firstRowTop: number
+  rowHeight: number
+  dayFontPx: number
+  dayBaselineOffset: number
+  /** 今日の楕円囲みの半径。セル（列ピッチ×行高）内に収める。 */
+  todayEllipseRx: number
+  todayEllipseRy: number
+}
+
+const PLUGIN_METRICS: RichMetrics = {
+  width: RICH_CANVAS.width,
+  height: RICH_CANVAS.height,
+  columnPitch: RICH_CANVAS.columnPitch,
+  monthFontPx: 26,
+  monthBaselineY: 24,
+  weekdayFontPx: 20,
+  weekdayFontPxJa: 20,
+  weekdayBaselineY: 52,
+  firstRowTop: 56,
+  rowHeight: 28,
+  dayFontPx: 24,
+  dayBaselineOffset: 21,
+  // セル46×28pxに対し楕円は40×22px（左右3px・上下3pxの余白）。
+  // 2桁数字（送り幅約27.5px）も輪郭の内側に収まる。
+  todayEllipseRx: 20,
+  todayEllipseRy: 11,
+}
+
+const WIDGET_METRICS: RichMetrics = {
+  width: RICH_WIDGET_CANVAS.width,
+  height: RICH_WIDGET_CANVAS.height,
+  columnPitch: RICH_WIDGET_CANVAS.columnPitch,
+  monthFontPx: 20,
+  monthBaselineY: 21,
+  // 英語曜日は最長Mon/Wedが約2.13emで、列ピッチ約28.6pxに
+  // 収まるのは13pxまで。日本語1文字は15pxで収まる。
+  weekdayFontPx: 13,
+  weekdayFontPxJa: 15,
+  weekdayBaselineY: 42,
+  firstRowTop: 52,
+  rowHeight: 24,
+  dayFontPx: 19,
+  dayBaselineOffset: 18,
+  // セル約28.6×24pxに対し楕円は24×19px（左右約2.3px・
+  // 上下2.5pxの余白）。2桁数字（送り幅約21.7px）が収まる。
+  todayEllipseRx: 12,
+  todayEllipseRy: 9.5,
+}
+
+/** 今日の楕円の輪郭（線幅約2px、アンチエイリアス付き）。 */
+function drawTodayEllipse(
+  fb: Uint8Array,
+  width: number,
+  height: number,
+  centerX: number,
+  centerY: number,
+  radiusX: number,
+  radiusY: number
+): void {
+  const startX = Math.max(0, Math.floor(centerX - radiusX - 2))
+  const endX = Math.min(width - 1, Math.ceil(centerX + radiusX + 2))
+  const startY = Math.max(0, Math.floor(centerY - radiusY - 2))
+  const endY = Math.min(height - 1, Math.ceil(centerY + radiusY + 2))
+  for (let y = startY; y <= endY; y++) {
+    for (let x = startX; x <= endX; x++) {
+      const dx = (x + 0.5 - centerX) / radiusX
+      const dy = (y + 0.5 - centerY) / radiusY
+      const d = Math.sqrt(dx * dx + dy * dy)
+      // 楕円曲線からの距離の近似（縦方向換算）で被覆率を決める。
+      const dist = Math.abs(d - 1) * radiusY
+      const coverage = Math.max(0, Math.min(1, 1.25 - dist))
+      if (coverage <= 0) continue
+      const index = y * width + x
+      const value = Math.round(coverage * 255)
+      if (value > fb[index]) fb[index] = value
+    }
+  }
+}
+
+function renderRichFramebuffer(
+  input: RichCalendarInput,
+  metrics: RichMetrics
 ): Uint8Array {
-  const { width, height, columnPitch } = RICH_CANVAS
+  const { width, height, columnPitch } = metrics
   const fb = new Uint8Array(width * height)
   const columnCenter = (columnIndex: number) =>
     columnIndex * columnPitch + columnPitch / 2
@@ -281,28 +397,22 @@ export function renderRichCalendarFramebuffer(
   drawAtlasTextLine(
     fb, width, height,
     formatMonthLine(input.year, input.month, input.language),
-    width / 2, 24, 26
+    width / 2, metrics.monthBaselineY, metrics.monthFontPx
   )
 
-  // Weekday row; weekends dimmer.
+  // Weekday row; weekends dimmer. No rules (removed in 0.6.31).
   for (let columnIndex = 0; columnIndex < 7; columnIndex++) {
     const dow = (input.weekStart + columnIndex) % 7
     const weekend = dow === 0 || dow === 6
     drawAtlasTextLine(
       fb, width, height,
       weekdayLabel(dow, input.language),
-      columnCenter(columnIndex), 52, 20,
+      columnCenter(columnIndex), metrics.weekdayBaselineY,
+      input.language === 'ja'
+        ? metrics.weekdayFontPxJa
+        : metrics.weekdayFontPx,
       weekend ? 150 : 255
     )
-  }
-
-  // Faint rules: under the weekday row and between columns.
-  for (let x = 0; x < width; x++) fb[58 * width + x] = Math.max(fb[58 * width + x], 70)
-  for (let columnIndex = 1; columnIndex < 7; columnIndex++) {
-    const x = columnIndex * columnPitch
-    for (let y = 58; y < height - 4; y++) {
-      fb[y * width + x] = Math.max(fb[y * width + x], 36)
-    }
   }
 
   const daysInMonth = new Date(input.year, input.month, 0).getDate()
@@ -318,40 +428,60 @@ export function renderRichCalendarFramebuffer(
     const dow = (input.weekStart + columnIndex) % 7
     const weekend = dow === 0 || dow === 6
     const centerX = columnCenter(columnIndex)
-    const rowTop = 56 + row * 28
-    const baselineY = rowTop + 21
-    if (isCurrentMonth && day === input.today.day) {
-      // Bright disc with a dark digit, replacing the plain [day] brackets.
-      const centerY = rowTop + 14
-      const radius = 13
-      for (let y = centerY - radius; y <= centerY + radius; y++) {
-        for (let x = Math.floor(centerX - radius); x <= centerX + radius; x++) {
-          const dx = x + 0.5 - centerX
-          const dy = y + 0.5 - centerY
-          if (dx * dx + dy * dy <= radius * radius) fb[y * width + x] = 255
-        }
-      }
-      drawAtlasTextLine(
-        fb, width, height, String(day), centerX, baselineY, 24, 255, true
-      )
-    } else {
-      drawAtlasTextLine(
-        fb, width, height, String(day), centerX, baselineY, 24,
-        weekend ? 150 : 255
+    const rowTop = metrics.firstRowTop + row * metrics.rowHeight
+    const baselineY = rowTop + metrics.dayBaselineOffset
+    const isToday = isCurrentMonth && day === input.today.day
+    if (isToday) {
+      // Ellipse outline inside the cell, digit stays bright
+      // (the 0.6.30 filled disc clipped two-digit days).
+      drawTodayEllipse(
+        fb, width, height,
+        centerX, rowTop + metrics.rowHeight / 2,
+        metrics.todayEllipseRx, metrics.todayEllipseRy
       )
     }
+    drawAtlasTextLine(
+      fb, width, height, String(day), centerX, baselineY,
+      metrics.dayFontPx,
+      isToday || !weekend ? 255 : 150
+    )
   }
   return fb
 }
 
 /**
- * Split the canvas into the four 161x112 tiles the plugin image
- * containers show. Tiles sit exactly adjacent so they reassemble the
- * one canvas; a seam may cross ink, as in Next Ride.
+ * Render the plugin month grid (month line, weekday row, six week
+ * rows) into the 322x224 framebuffer. Weekend columns are dimmer and
+ * today is circled by an ellipse outline inside its cell. Row count
+ * is always six so the layout never shifts between months.
  */
-export function renderRichCalendarTiles(input: RichCalendarInput): RichTile[] {
-  const fb = renderRichCalendarFramebuffer(input)
-  const { x, y, width, tileWidth, tileHeight } = RICH_CANVAS
+export function renderRichCalendarFramebuffer(
+  input: RichCalendarInput
+): Uint8Array {
+  return renderRichFramebuffer(input, PLUGIN_METRICS)
+}
+
+/**
+ * Render the widget month grid into the 200x200 framebuffer. The
+ * backend (backend/rich-widget.mjs) renders the identical image for
+ * the widget response; tests pin the two to the same PNG bytes.
+ */
+export function renderRichWidgetFramebuffer(
+  input: RichCalendarInput
+): Uint8Array {
+  return renderRichFramebuffer(input, WIDGET_METRICS)
+}
+
+function splitTiles(
+  fb: Uint8Array,
+  canvasWidth: number,
+  tileWidth: number,
+  tileHeight: number,
+  originX: number,
+  originY: number,
+  firstContainerID: number,
+  namePrefix: string
+): RichTile[] {
   const tiles: RichTile[] = []
   for (let tileRow = 0; tileRow < 2; tileRow++) {
     for (let tileCol = 0; tileCol < 2; tileCol++) {
@@ -360,18 +490,18 @@ export function renderRichCalendarTiles(input: RichCalendarInput): RichTile[] {
         const srcY = tileRow * tileHeight + row
         tile.set(
           fb.subarray(
-            srcY * width + tileCol * tileWidth,
-            srcY * width + (tileCol + 1) * tileWidth
+            srcY * canvasWidth + tileCol * tileWidth,
+            srcY * canvasWidth + (tileCol + 1) * tileWidth
           ),
           row * tileWidth
         )
       }
       const index = tileRow * 2 + tileCol
       tiles.push({
-        containerID: 3 + index,
-        containerName: `rich${index}`,
-        xPosition: x + tileCol * tileWidth,
-        yPosition: y + tileRow * tileHeight,
+        containerID: firstContainerID + index,
+        containerName: `${namePrefix}${index}`,
+        xPosition: originX + tileCol * tileWidth,
+        yPosition: originY + tileRow * tileHeight,
         width: tileWidth,
         height: tileHeight,
         png: encodeGrayscalePng(tile, tileWidth, tileHeight),
@@ -379,4 +509,27 @@ export function renderRichCalendarTiles(input: RichCalendarInput): RichTile[] {
     }
   }
   return tiles
+}
+
+/**
+ * Split the plugin canvas into the four 161x112 tiles the plugin
+ * image containers show. Tiles sit exactly adjacent so they
+ * reassemble the one canvas; a seam may cross ink, as in Next Ride.
+ */
+export function renderRichCalendarTiles(input: RichCalendarInput): RichTile[] {
+  const fb = renderRichCalendarFramebuffer(input)
+  const { x, y, width, tileWidth, tileHeight } = RICH_CANVAS
+  return splitTiles(fb, width, tileWidth, tileHeight, x, y, 3, 'rich')
+}
+
+/**
+ * Split the widget canvas into the four 100x100 tiles the widget
+ * image containers show (containerIDs/names match layout.json).
+ * Positions here are the card view's; the expanded view declares the
+ * same names at its own x offset and shares the binding.
+ */
+export function renderRichWidgetTiles(input: RichCalendarInput): RichTile[] {
+  const fb = renderRichWidgetFramebuffer(input)
+  const { width, tileWidth, tileHeight, cardX, y } = RICH_WIDGET_CANVAS
+  return splitTiles(fb, width, tileWidth, tileHeight, cardX, y, 9, 'rich')
 }
