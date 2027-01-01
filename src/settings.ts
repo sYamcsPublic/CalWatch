@@ -4,21 +4,32 @@
 // 既存の配置位置キー calwatch.headerPositionIndex は従来どおり別キーで保持し、
 // ここでは触らない（保存済みの配置位置を壊さないため）。
 //
-// Date Format の対象範囲（0.6.24で本人が訂正した仕様）:
-// - 年月の行（プラグイン／タップ時全画面では二行目、ウィジェット
-//   カードでは年月のみの一行目）の表現を変える。
-// - M/D/YYYY のときは、年月日曜時分秒の行（プラグイン／スマホ側
-//   プレビューは秒まで、タップ時全画面は時分まで）の日付の並びも
-//   M/D/YYYY に合わせる。YYYY/MM/DD と和暦では YYYY/M/D のまま。
-// - 和暦のときだけ曜日表記を日本語（日〜土）にする。曜日行も同じ。
-// - 和暦の年月は「令和8年12月」のように表す。元号は固定文字列では
-//   なく、Intl の日本暦（ja-JP-u-ca-japanese）から取得する
+// 言語設定（0.6.30、旧 Date Format を廃止）:
+// - 言語が最上位の設定で、曜日・月名・年月行・日付行・グラスメニューの
+//   表現をすべて決める。スマホ側画面の固定見出しだけは、設定を探せるよう
+//   従来どおり英語先・日本語後の和英併記のままにする。
+// - English: 日付行「Sat, 3 Apr 2027 07:03:08」（タップ時全画面は秒なし
+//   「Sat, 3 Apr 2027 07:03」）、年月行「Apr 2027」、曜日 Sun〜Sat。
+// - 日本語: 従来の和暦表示を維持する。日付行「2027/4/3(土)7:03:08」、
+//   年月行「令和9年4月」、曜日 日〜土。元号は固定文字列ではなく
+//   Intl の日本暦（ja-JP-u-ca-japanese）から取得する
 //   （formatWarekiMonth 参照）。
+// - 旧 dateFormat 保存値は移行判定にだけ使う: wareki → 日本語、
+//   ymd / mdy → English。保存し直すときは dateFormat を書かない。
+//   壊れた値・未知の値は既定値（English）へ落とし、起動を壊さない。
+//
+// リッチ表示（0.6.30試作）:
+// - 既定OFF（プレーンテキスト）。ONのときプラグインのカレンダー本体だけを
+//   画像で描く（src/rich-calendar.ts）。ウィジェット（カード／タップ時
+//   全画面）とヘッダーのみ表示はプレーンのまま。理由は README の
+//   「Rich calendar prototype」参照（ウィジェット画像は最大100×100px×4個で
+//   322×224pxのグリッドを覆えず、静的レイアウトへ画像コンテナを足すと
+//   プレーンモードの宣言まで変わってしまうため）。
 //
 // ウィジェットへの反映:
 // ウィジェットのデータ取得はEvenアプリが行うため、設定JSONそのものは
 // 渡せない。公式の config 方式（manifest.json の config.source.localStorage
-// → data.request.query）で渡すため、dateFormat / weekStart と、実効
+// → data.request.query）で渡すため、language / weekStart と、実効
 // タイムゾーン（IANA名、例: Asia/Tokyo）は単独キーにもミラー保存する
 // （main.ts の saveSettings）。required にはしない（未保存でも
 // ウィジェットが既定値で取得できるようにするため）。
@@ -32,16 +43,18 @@
 // ウィジェット・タップ時全画面のすべてをその地域の現地時間で表示する。
 // スマホ本体のタイムゾーン設定を変えなくても確認・利用できる。
 
-export type DateFormat = 'ymd' | 'mdy' | 'wareki'
+export type Language = 'en' | 'ja'
 
 /** 週の始まり（0=日曜 / 1=月曜 / 6=土曜）。 */
 export type WeekStart = 0 | 1 | 6
 
 export interface CalWatchSettings {
+  /** 表示言語。曜日・月名・年月行・日付行・グラスメニューを決める。 */
+  language: Language
+  /** リッチ表示（プラグインのカレンダー本体を画像描画）。既定OFF。 */
+  richCalendar: boolean
   /** スクロールロック中は月送り・位置循環のスクロールを受け付けない。 */
   scrollLocked: boolean
-  /** 日付の表示形式（対象範囲はファイル冒頭コメント参照）。 */
-  dateFormat: DateFormat
   /** 週の始まり。スマホ・グラス・ウィジェット共通。 */
   weekStart: WeekStart
   /**
@@ -54,7 +67,7 @@ export interface CalWatchSettings {
 export const SETTINGS_STORAGE_KEY = 'calwatch.settings.v1'
 
 /** ウィジェット config 用のミラーキー（manifest.json と一致させる）。 */
-export const WIDGET_DATE_FORMAT_KEY = 'calwatch.widget.dateFormat'
+export const WIDGET_LANGUAGE_KEY = 'calwatch.widget.language'
 export const WIDGET_WEEK_START_KEY = 'calwatch.widget.weekStart'
 export const WIDGET_TIME_ZONE_KEY = 'calwatch.widget.timeZone'
 
@@ -118,9 +131,7 @@ export interface ZonedDateTimeParts {
 
 /**
  * 指定タイムゾーンでの現在日時。空文字・不正値のときは WebView の
- * ローカル時刻（スマホのシステム設定）を返す。文字列の桁数構成は
- * タイムゾーンによらず同じ（時だけ1〜2桁）なので、中央寄せ・
- * 右寄せのパディング計算は従来のまま合う。
+ * ローカル時刻（スマホのシステム設定）を返す。
  */
 export function getZonedNowParts(
   timeZone: string,
@@ -168,31 +179,23 @@ export function getZonedNowParts(
 }
 
 export const DEFAULT_SETTINGS: CalWatchSettings = {
+  language: 'en',
+  richCalendar: false,
   scrollLocked: false,
-  dateFormat: 'ymd',
   weekStart: 0,
   timeZone: 'auto',
 }
 
-/** スマホ側の表示順・グラスメニューの循環順（0.6.23で並び替え）。 */
-export const DATE_FORMATS: readonly DateFormat[] = ['ymd', 'mdy', 'wareki']
+/** スマホ側の表示順（英語を先、日本語を後）。 */
+export const LANGUAGES: readonly Language[] = ['en', 'ja']
 
-export const DATE_FORMAT_LABELS: Record<DateFormat, string> = {
-  ymd: 'YYYY/MM/DD',
-  mdy: 'M/D/YYYY',
-  wareki: 'Wareki / 和暦',
+export const LANGUAGE_LABELS: Record<Language, string> = {
+  en: 'English / 英語',
+  ja: 'Japanese / 日本語',
 }
 
-/** グラスメニュー用（切り替え先表示、32バイト以内）。 */
-export const DATE_FORMAT_MENU_LABELS: Record<DateFormat, string> = {
-  ymd: 'YYYY/MM/DD',
-  mdy: 'M/D/YYYY',
-  wareki: 'Wareki',
-}
-
-export function nextDateFormat(current: DateFormat): DateFormat {
-  const index = DATE_FORMATS.indexOf(current)
-  return DATE_FORMATS[(index + 1) % DATE_FORMATS.length]
+export function nextLanguage(current: Language): Language {
+  return current === 'en' ? 'ja' : 'en'
 }
 
 /** スマホ側の表示順・グラスメニューの循環順。 */
@@ -204,26 +207,32 @@ export const WEEK_START_LABELS: Record<WeekStart, string> = {
   6: 'Saturday / 土曜日',
 }
 
-export const WEEK_START_SHORT_LABELS: Record<WeekStart, string> = {
-  0: 'Sun',
-  1: 'Mon',
-  6: 'Sat',
-}
-
 export function nextWeekStart(current: WeekStart): WeekStart {
   const index = WEEK_STARTS.indexOf(current)
   return WEEK_STARTS[(index + 1) % WEEK_STARTS.length]
 }
 
+/**
+ * 保存済み設定を読む。旧 dateFormat は移行判定にだけ使う
+ * （wareki → 日本語、ymd / mdy → English）。language が保存済みなら
+ * そちらを優先する。壊れたJSON・未知の値は既定値へ落とす。
+ */
 export function parseSettings(raw: string): CalWatchSettings {
   if (!raw) return { ...DEFAULT_SETTINGS }
   try {
-    const parsed = JSON.parse(raw) as Partial<CalWatchSettings>
+    const parsed = JSON.parse(raw) as Partial<CalWatchSettings> & {
+      dateFormat?: unknown
+    }
+    const language: Language =
+      parsed.language === 'en' || parsed.language === 'ja'
+        ? parsed.language
+        : parsed.dateFormat === 'wareki'
+          ? 'ja'
+          : DEFAULT_SETTINGS.language
     return {
+      language,
+      richCalendar: parsed.richCalendar === true,
       scrollLocked: parsed.scrollLocked === true,
-      dateFormat: DATE_FORMATS.includes(parsed.dateFormat as DateFormat)
-        ? (parsed.dateFormat as DateFormat)
-        : DEFAULT_SETTINGS.dateFormat,
       weekStart: WEEK_STARTS.includes(parsed.weekStart as WeekStart)
         ? (parsed.weekStart as WeekStart)
         : DEFAULT_SETTINGS.weekStart,
@@ -242,27 +251,42 @@ export function serializeSettings(settings: CalWatchSettings): string {
 
 export const WEEKDAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土']
+export const MONTH_EN = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+]
 
-/** 曜日表記。和暦のときだけ日本語、それ以外は英語。 */
-export function weekdayLabel(dow: number, format: DateFormat): string {
-  return format === 'wareki' ? WEEKDAY_JA[dow] : WEEKDAY_EN[dow]
+/** 曜日表記。言語設定に従う。 */
+export function weekdayLabel(dow: number, language: Language): string {
+  return language === 'ja' ? WEEKDAY_JA[dow] : WEEKDAY_EN[dow]
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
 }
 
 /**
- * 年月日曜時分秒の行の日付部分。
- * mdy のときだけ M/D/YYYY、それ以外（ymd / wareki）は YYYY/M/D。
- * 例: ymd・wareki 2026/12/28 / mdy 12/28/2026
- * どちらの並びも数字と '/' の集合は同じなので文字列幅は変わらず、
- * 中央寄せ・右寄せのパディングは従来計算のまま合う（0.6.24確認）。
+ * 日付行（年月日曜時分秒の行）。withSeconds=false はタップ時全画面用。
+ * - en: Sat, 3 Apr 2027 07:03:08 / Sat, 3 Apr 2027 07:03
+ * - ja: 2027/4/3(土)7:03:08 / 2027/4/3(土)7:03（従来の和暦表示のまま）
  */
-export function formatDatePart(
-  year: number,
-  month: number,
-  day: number,
-  format: DateFormat
+export function formatDateLine(
+  parts: ZonedDateTimeParts,
+  language: Language,
+  withSeconds: boolean
 ): string {
-  if (format === 'mdy') return `${month}/${day}/${year}`
-  return `${year}/${month}/${day}`
+  const seconds = withSeconds ? `:${pad2(parts.second)}` : ''
+  if (language === 'ja') {
+    return (
+      `${parts.year}/${parts.month}/${parts.day}` +
+      `(${WEEKDAY_JA[parts.dow]})` +
+      `${parts.hour}:${pad2(parts.minute)}${seconds}`
+    )
+  }
+  return (
+    `${WEEKDAY_EN[parts.dow]}, ${parts.day} ${MONTH_EN[parts.month - 1]} ` +
+    `${parts.year} ${pad2(parts.hour)}:${pad2(parts.minute)}${seconds}`
+  )
 }
 
 // 和暦の元号取得（0.6.24）。「令和」固定ではなく、実行環境の
@@ -319,43 +343,129 @@ export function formatWarekiMonth(year: number, month: number): string {
 
 /**
  * 年月の行の文字列。
- * ymd: 2026/12 / mdy: 12/2026 / wareki: 令和8年12月
+ * en: Apr 2027 / ja: 令和9年4月
  */
 export function formatMonthLine(
   year: number,
   month: number,
-  format: DateFormat
+  language: Language
 ): string {
-  if (format === 'mdy') return `${month}/${year}`
-  if (format === 'wareki') return formatWarekiMonth(year, month)
-  return `${year}/${month}`
+  if (language === 'ja') return formatWarekiMonth(year, month)
+  return `${MONTH_EN[month - 1]} ${year}`
 }
 
 /**
- * スマホ側の表示例。日付行（年月日＋曜日）と年月行を分けて返す。
- * 和暦では日付行は YYYY/M/D のままで曜日だけ日本語になり、
- * 年月行が和暦になる。M/D/YYYY では両方の並びが変わる。
- * 例（2026-12-28 月曜）:
- * - ymd:    dateLine 2026/12/28(Mon) / monthLine 2026/12
- * - mdy:    dateLine 12/28/2026(Mon) / monthLine 12/2026
- * - wareki: dateLine 2026/12/28(月)  / monthLine 令和8年12月
+ * スマホ側の表示例。日付行（年月日＋曜日＋時刻）と年月行を分けて返す。
+ * 例（2027-04-03 土曜 07:03）:
+ * - en: dateLine Sat, 3 Apr 2027 07:03 / monthLine Apr 2027
+ * - ja: dateLine 2027/4/3(土)7:03      / monthLine 令和9年4月
  */
 export function formatDateExample(
-  date: Date,
-  format: DateFormat
+  parts: ZonedDateTimeParts,
+  language: Language
 ): { dateLine: string; monthLine: string } {
-  const datePart = formatDatePart(
-    date.getFullYear(),
-    date.getMonth() + 1,
-    date.getDate(),
-    format
-  )
   return {
-    dateLine: `${datePart}(${weekdayLabel(date.getDay(), format)})`,
-    monthLine: formatMonthLine(
-      date.getFullYear(),
-      date.getMonth() + 1,
-      format
-    ),
+    dateLine: formatDateLine(parts, language, false),
+    monthLine: formatMonthLine(parts.year, parts.month, language),
   }
+}
+
+/**
+ * グラスメニューの文言（切り替え先表示、32バイト以内）。
+ * 文言は現在の言語で出す。言語切替だけは切り替え先の言語名を
+ * その言語自身の表記で出す（読めない言語から戻れるように）。
+ */
+export function menuItemLabels(settings: CalWatchSettings): {
+  scrollLock: string
+  language: string
+  weekStart: string
+  richCalendar: string
+} {
+  const nextWeek = nextWeekStart(settings.weekStart)
+  if (settings.language === 'ja') {
+    return {
+      scrollLock: settings.scrollLocked
+        ? 'スクロール解除'
+        : 'スクロール固定',
+      language: '言語：English',
+      weekStart: `週開始：${WEEKDAY_JA[nextWeek]}曜`,
+      richCalendar: settings.richCalendar ? 'リッチ：オフ' : 'リッチ：オン',
+    }
+  }
+  const WEEK_START_SHORT: Record<WeekStart, string> = {
+    0: 'Sun',
+    1: 'Mon',
+    6: 'Sat',
+  }
+  return {
+    scrollLock: settings.scrollLocked ? 'Unlock Scroll' : 'Lock Scroll',
+    language: 'Language: 日本語',
+    weekStart: `Week: ${WEEK_START_SHORT[nextWeek]}`,
+    richCalendar: settings.richCalendar ? 'Rich: Off' : 'Rich: On',
+  }
+}
+
+/**
+ * 日付行・年月行の実幅見積もり（中央寄せ・右寄せ共通）。
+ * 半角空白5px、数字は'1'約8px・他約11.5px、'/'7px、'('7px、
+ * ')'6px、':'約4px、曜日英字は実測表（Mon約37px・Fri約19px等、
+ * 0.6.18シミュレータ画像実測）。月名の英字（Jan〜Dec）とカンマは
+ * 同じ実測表の傾向に合わせた見積もりで実機未確認。パディングは
+ * 空白5px単位のため、見積もりが数pxずれても開始位置は最大で
+ * 空白1個分しか動かない。日本語の漢字・曜日は全角20px。
+ * バックエンド（backend/worker.js・server.cjs）にも同じ表があり、
+ * テストで一致を固定する。
+ */
+export const DATE_LINE_LETTER_PX: Record<string, number> = {
+  S: 11.5, M: 16, T: 10.5, W: 15, F: 9,
+  J: 9.5, A: 11, O: 11, N: 11, D: 11,
+  u: 11, n: 10, e: 10, d: 10, h: 11, r: 7, i: 3, a: 10, t: 8, o: 11,
+  b: 9.5, c: 8, g: 10, l: 4, p: 10, v: 9, y: 10,
+}
+
+export function dateLineWidthPx(
+  text: string,
+  normalizeDigits = false
+): number {
+  return [...text].reduce((a, c) => {
+    if (c === ' ') return a + 5
+    if ((c.codePointAt(0) ?? 0) > 127) return a + 20
+    if (c === '1') return a + (normalizeDigits ? 11.5 : 8)
+    if (c >= '0' && c <= '9') return a + 11.5
+    if (c === '/') return a + 7
+    if (c === '(') return a + 7
+    if (c === ')') return a + 6
+    if (c === ':') return a + 4
+    if (c === ',') return a + 4
+    if (c in DATE_LINE_LETTER_PX) return a + DATE_LINE_LETTER_PX[c]
+    if (c >= 'A' && c <= 'Z') return a + 11
+    return a + 10.5
+  }, 0)
+}
+
+/**
+ * 日付行の中央寄せ。数字をすべて11.5pxとして扱うため、秒・分・時が
+ * 変わっても左パディング（開始位置）が変わらない（0.6.18校正。
+ * 「1」が入る秒だけ開始位置がかくっと動く問題への対処）。
+ * 曜日・月名・日の桁数が変わる日付変更のときだけ変わり得る。
+ */
+export function centerDateLine(text: string, widthPx: number): string {
+  const leftPad = Math.max(
+    0,
+    Math.round((widthPx - dateLineWidthPx(text, true)) / 2 / 5)
+  )
+  return ' '.repeat(leftPad) + text
+}
+
+/** 年月行の実幅見積もり（中央寄せの再計算用）。 */
+export function monthLineWidthPx(text: string): number {
+  return [...text].reduce((a, c) => {
+    if (c === ' ') return a + 5
+    if ((c.codePointAt(0) ?? 0) > 127) return a + 20
+    if (c === '1') return a + 8
+    if (c >= '0' && c <= '9') return a + 11.5
+    if (c === '/') return a + 7
+    if (c in DATE_LINE_LETTER_PX) return a + DATE_LINE_LETTER_PX[c]
+    return a + 10.5
+  }, 0)
 }

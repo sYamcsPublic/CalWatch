@@ -1,0 +1,366 @@
+// Cal Watch regression tests (node --test). No test framework dependency:
+// settings.ts / rich-calendar.ts are imported directly (Node type
+// stripping), the backend Worker is called through its fetch handler,
+// and backend/server.cjs is spawned once for parity.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+import {
+  DEFAULT_SETTINGS,
+  MONTH_EN,
+  WEEKDAY_EN,
+  WEEKDAY_JA,
+  centerDateLine,
+  dateLineWidthPx,
+  formatDateExample,
+  formatDateLine,
+  formatMonthLine,
+  menuItemLabels,
+  monthLineWidthPx,
+  parseSettings,
+  serializeSettings,
+  weekdayLabel,
+} from '../src/settings.ts'
+import {
+  RICH_CANVAS,
+  encodeGrayscalePng,
+  renderRichCalendarFramebuffer,
+  renderRichCalendarTiles,
+} from '../src/rich-calendar.ts'
+import worker from '../backend/worker.js'
+
+const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
+const readText = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+
+const APR_3_2027 = {
+  year: 2027, month: 4, day: 3, dow: 6, hour: 7, minute: 3, second: 8,
+}
+
+test('language is the top-level setting; rich defaults off', () => {
+  assert.equal(DEFAULT_SETTINGS.language, 'en')
+  assert.equal(DEFAULT_SETTINGS.richCalendar, false)
+  // Language section comes before the calendar preview on the phone.
+  const phone = readText('../src/phone-ui.ts')
+  assert.ok(phone.indexOf('Language / 言語') > -1)
+  assert.ok(
+    phone.indexOf('Language / 言語') < phone.indexOf('Calendar / カレンダー')
+  )
+  // No user-visible Date Format setting remains.
+  for (const source of [phone, readText('../src/main.ts')]) {
+    assert.ok(!source.includes("'Date Format"))
+    assert.ok(!source.includes('onDateFormatChange'))
+  }
+})
+
+test('old dateFormat values migrate and never break parsing', () => {
+  assert.equal(parseSettings('{"dateFormat":"wareki"}').language, 'ja')
+  assert.equal(parseSettings('{"dateFormat":"ymd"}').language, 'en')
+  assert.equal(parseSettings('{"dateFormat":"mdy"}').language, 'en')
+  // Saved language wins over the legacy value.
+  assert.equal(
+    parseSettings('{"language":"ja","dateFormat":"ymd"}').language,
+    'ja'
+  )
+  // Broken / unknown values fall back to defaults.
+  assert.deepEqual(parseSettings('not json'), DEFAULT_SETTINGS)
+  assert.deepEqual(parseSettings(''), DEFAULT_SETTINGS)
+  assert.equal(parseSettings('{"language":"fr"}').language, 'en')
+  assert.equal(parseSettings('{"richCalendar":"yes"}').richCalendar, false)
+  assert.equal(parseSettings('{"richCalendar":true}').richCalendar, true)
+  // Serializing drops the legacy field.
+  const saved = serializeSettings({ ...DEFAULT_SETTINGS, language: 'ja' })
+  assert.ok(!saved.includes('dateFormat'))
+  assert.equal(parseSettings(saved).language, 'ja')
+})
+
+test('English and Japanese date/month expressions', () => {
+  assert.equal(formatDateLine(APR_3_2027, 'en', true), 'Sat, 3 Apr 2027 07:03:08')
+  assert.equal(formatDateLine(APR_3_2027, 'en', false), 'Sat, 3 Apr 2027 07:03')
+  assert.equal(formatMonthLine(2027, 4, 'en'), 'Apr 2027')
+  // Japanese keeps the previous Wareki expression.
+  assert.equal(formatDateLine(APR_3_2027, 'ja', true), '2027/4/3(土)7:03:08')
+  assert.equal(formatDateLine(APR_3_2027, 'ja', false), '2027/4/3(土)7:03')
+  assert.equal(formatMonthLine(2027, 4, 'ja'), '令和9年4月')
+  assert.equal(formatMonthLine(2019, 4, 'ja'), '平成31年4月')
+  assert.equal(formatMonthLine(2019, 5, 'ja'), '令和元年5月')
+  // Every month/weekday name in both languages.
+  assert.deepEqual(MONTH_EN, [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ])
+  for (let month = 1; month <= 12; month++) {
+    assert.equal(formatMonthLine(2027, month, 'en'), `${MONTH_EN[month - 1]} 2027`)
+  }
+  for (let dow = 0; dow < 7; dow++) {
+    assert.equal(weekdayLabel(dow, 'en'), WEEKDAY_EN[dow])
+    assert.equal(weekdayLabel(dow, 'ja'), WEEKDAY_JA[dow])
+  }
+  assert.deepEqual(formatDateExample(APR_3_2027, 'en'), {
+    dateLine: 'Sat, 3 Apr 2027 07:03',
+    monthLine: 'Apr 2027',
+  })
+})
+
+test('glasses menu labels follow the language and fit 32 bytes', () => {
+  const en = menuItemLabels({ ...DEFAULT_SETTINGS, language: 'en' })
+  assert.equal(en.scrollLock, 'Lock Scroll')
+  assert.equal(en.language, 'Language: 日本語')
+  assert.equal(en.weekStart, 'Week: Mon')
+  assert.equal(en.richCalendar, 'Rich: On')
+  const ja = menuItemLabels({
+    ...DEFAULT_SETTINGS,
+    language: 'ja',
+    scrollLocked: true,
+    richCalendar: true,
+    weekStart: 1,
+  })
+  assert.equal(ja.scrollLock, 'スクロール解除')
+  assert.equal(ja.language, '言語：English')
+  assert.equal(ja.weekStart, '週開始：土曜')
+  assert.equal(ja.richCalendar, 'リッチ：オフ')
+  for (const settings of [
+    { ...DEFAULT_SETTINGS, language: 'en' },
+    { ...DEFAULT_SETTINGS, language: 'ja' },
+    { ...DEFAULT_SETTINGS, language: 'ja', scrollLocked: true, richCalendar: true, weekStart: 6 },
+  ]) {
+    for (const label of Object.values(menuItemLabels(settings))) {
+      assert.ok(
+        new TextEncoder().encode(label).length <= 32,
+        `${label} exceeds 32 bytes`
+      )
+    }
+  }
+})
+
+test('centered date line padding is constant across the clock cycle', () => {
+  // Per-second updates must not move the start position: digits are
+  // normalized in the centering calculation.
+  for (const language of ['en', 'ja']) {
+    const pads = new Set()
+    for (let hour = 0; hour < 24; hour++) {
+      for (const minute of [0, 1, 11, 59]) {
+        for (const second of [0, 1, 11, 59]) {
+          const line = formatDateLine(
+            { ...APR_3_2027, hour, minute, second },
+            language,
+            true
+          )
+          const centered = centerDateLine(line, 576)
+          pads.add(centered.length - centered.trimStart().length)
+        }
+      }
+    }
+    // Japanese keeps the unpadded hour, so 0-9 and 10-23 differ by one
+    // space step; English zero-pads the hour and never moves.
+    assert.equal(pads.size, language === 'en' ? 1 : 2, `${language}: ${[...pads]}`)
+  }
+  // Widest realistic English line still fits the 576px header with the
+  // estimated width, and its estimated center is within one space step.
+  const widest = 'Wed, 28 Dec 2027 23:59:59'
+  const centered = centerDateLine(widest, 576)
+  const pad = centered.length - centered.trimStart().length
+  const centerError = Math.abs(pad * 5 + dateLineWidthPx(widest, true) / 2 - 288)
+  assert.ok(centerError <= 5, `center error ${centerError}px`)
+  assert.ok(pad * 5 + dateLineWidthPx(widest) < 576)
+})
+
+test('month line widths: English month names vs Wareki', () => {
+  // Reference YYYY/M the centering calibration is anchored to.
+  assert.ok(monthLineWidthPx('Dec 2026') > monthLineWidthPx('2026/12'))
+  assert.ok(monthLineWidthPx('令和8年12月') > monthLineWidthPx('Dec 2026'))
+  for (let month = 1; month <= 12; month++) {
+    const width = monthLineWidthPx(formatMonthLine(2027, month, 'en'))
+    assert.ok(width > 50 && width < 110, `month ${month} width ${width}`)
+  }
+})
+
+async function fetchCalendar(query) {
+  const response = await worker.fetch(
+    new Request(`https://example.invalid/calendar?${query}`)
+  )
+  assert.equal(response.status, 200)
+  const text = await response.text()
+  return { data: JSON.parse(text), bytes: new TextEncoder().encode(text).length }
+}
+
+test('widget backend follows language, legacy dateFormat still migrates', async () => {
+  const en = await fetchCalendar('year=2026&month=12&language=en&timeZone=Asia/Tokyo')
+  assert.equal(en.data.header.trim(), 'Dec 2026')
+  assert.match(en.data.headerExpanded.trim(), /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d+ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}$/)
+  assert.ok(en.data.col0.startsWith(' Sun'))
+  const ja = await fetchCalendar('year=2026&month=12&language=ja&timeZone=Asia/Tokyo')
+  assert.equal(ja.data.header.trim(), '令和8年12月')
+  assert.match(ja.data.headerExpanded.trim(), /^\d{4}\/\d+\/\d+\([日月火水木金土]\)\d+:\d{2}$/)
+  assert.ok(ja.data.col0.startsWith('   日'))
+  // Legacy widget config from before 0.6.30.
+  const legacy = await fetchCalendar('year=2026&month=12&dateFormat=wareki&timeZone=Asia/Tokyo')
+  assert.equal(legacy.data.header.trim(), '令和8年12月')
+  const legacyEn = await fetchCalendar('year=2026&month=12&dateFormat=mdy&timeZone=Asia/Tokyo')
+  assert.equal(legacyEn.data.header.trim(), 'Dec 2026')
+  // Invalid values fall back to English defaults, never error.
+  const invalid = await fetchCalendar('language=fr&weekStart=9&timeZone=Nope')
+  assert.match(invalid.data.header.trim(), /^[A-Z][a-z]{2} \d{4}$/)
+})
+
+test('widget response stays far below the 256KB limit', async () => {
+  for (const language of ['en', 'ja']) {
+    const { bytes } = await fetchCalendar(
+      `year=2026&month=12&language=${language}&weekStart=6&timeZone=America/New_York`
+    )
+    // Measured 0.6.30: about 1.1KB. Pin the official limit, not the size.
+    assert.ok(bytes < 256 * 1024, `${language} response ${bytes} bytes`)
+    assert.ok(bytes < 4096, `${language} response grew to ${bytes} bytes`)
+  }
+})
+
+test('local backend server returns the same language data', async () => {
+  const port = 31987
+  const child = spawn('node', ['backend/server.cjs'], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, PORT: String(port) },
+    stdio: 'ignore',
+  })
+  try {
+    let data
+    for (let attempt = 0; attempt < 50 && !data; attempt++) {
+      try {
+        const response = await fetch(
+          `http://127.0.0.1:${port}/calendar?year=2027&month=4&language=ja&timeZone=Asia/Tokyo`
+        )
+        data = await response.json()
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
+    assert.equal(data.header.trim(), '令和9年4月')
+  } finally {
+    child.kill()
+  }
+})
+
+test('rich calendar tiles fit plugin image limits and decode as PNG', () => {
+  const tiles = renderRichCalendarTiles({
+    year: 2027, month: 4,
+    today: { year: 2027, month: 4, day: 3 },
+    language: 'en', weekStart: 0,
+  })
+  assert.equal(tiles.length, 4)
+  let total = 0
+  for (const tile of tiles) {
+    // Plugin image containers: at most 288x144, at most 4 per view.
+    assert.ok(tile.width <= 288 && tile.height <= 144)
+    assert.equal(tile.width, RICH_CANVAS.tileWidth)
+    assert.equal(tile.height, RICH_CANVAS.tileHeight)
+    assert.ok(tile.containerName.length <= 15)
+    // PNG signature + IHDR dimensions + chunk CRCs.
+    assert.deepEqual(
+      [...tile.png.subarray(0, 8)],
+      [137, 80, 78, 71, 13, 10, 26, 10]
+    )
+    const view = new DataView(tile.png.buffer, tile.png.byteOffset)
+    assert.equal(view.getUint32(16), tile.width)
+    assert.equal(view.getUint32(20), tile.height)
+    total += tile.png.length
+  }
+  // Stored-DEFLATE PNGs: measured 18,212 bytes per tile, 72,848 total.
+  // Sent only on month/setting/day changes, never per second.
+  assert.equal(total, 72848)
+  // The widget cannot cover the grid: 4 tiles of 100x100 reach 200x200,
+  // short of the 322x224 grid in both dimensions. That is why the
+  // widget stays plain text (see README).
+  assert.ok(2 * 100 < RICH_CANVAS.width)
+  assert.ok(2 * 100 < RICH_CANVAS.height)
+})
+
+test('rich framebuffer: circled today, dimmed weekends, both languages', () => {
+  const input = {
+    year: 2027, month: 4,
+    today: { year: 2027, month: 4, day: 3 },
+    weekStart: 0,
+  }
+  const en = renderRichCalendarFramebuffer({ ...input, language: 'en' })
+  const ja = renderRichCalendarFramebuffer({ ...input, language: 'ja' })
+  assert.equal(en.length, RICH_CANVAS.width * RICH_CANVAS.height)
+  assert.notDeepEqual(en, ja)
+  // Today (Sat 3 Apr, column 6, row 0) has a bright disc.
+  const discX = 6 * 46 + 23
+  const discY = 56 + 14
+  assert.equal(en[discY * RICH_CANVAS.width + (discX - 12)], 255)
+  // Weekend ink is dimmer than weekday ink but still visible.
+  const maxInColumn = (fb, columnIndex) => {
+    let max = 0
+    for (let y = 60; y < 84; y++) {
+      for (let x = columnIndex * 46; x < (columnIndex + 1) * 46; x++) {
+        max = Math.max(max, fb[y * RICH_CANVAS.width + x])
+      }
+    }
+    return max
+  }
+  // Row 1 (4-10 Apr): Sunday column 0 dimmed, Monday column 1 full.
+  const rowMax = (fb, columnIndex) => {
+    let max = 0
+    for (let y = 84; y < 112; y++) {
+      for (let x = columnIndex * 46; x < (columnIndex + 1) * 46; x++) {
+        max = Math.max(max, fb[y * RICH_CANVAS.width + x])
+      }
+    }
+    return max
+  }
+  assert.ok(rowMax(en, 0) > 32 && rowMax(en, 0) < 200)
+  assert.equal(rowMax(en, 1), 255)
+  assert.ok(maxInColumn(en, 3) > 32)
+  // Other months have no disc highlight.
+  const other = renderRichCalendarFramebuffer({
+    ...input, year: 2027, month: 5, language: 'en',
+  })
+  assert.notDeepEqual(other, en)
+  // PNG encoder round-trips dimensions for an arbitrary size.
+  const png = encodeGrayscalePng(new Uint8Array(10 * 10).fill(128), 10, 10)
+  assert.equal(new DataView(png.buffer, png.byteOffset).getUint32(16), 10)
+})
+
+test('widget manifest and layout: language config, plain containers', () => {
+  const manifest = readJson('../public/widget/manifest.json')
+  assert.deepEqual(manifest.config.language.enum, ['en', 'ja'])
+  assert.equal(
+    manifest.config.language.source.localStorage,
+    'calwatch.widget.language'
+  )
+  assert.equal(manifest.data.request.query.language.from, 'config.language')
+  assert.equal(manifest.defaultData.config.language, 'en')
+  assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
+  // defaultData matches the English expression.
+  assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
+  assert.equal(
+    manifest.defaultData.response.headerExpanded.trim(),
+    'Mon, 28 Dec 2026 16:24'
+  )
+  const layout = readJson('../public/widget/layout.json')
+  for (const view of ['card', 'expanded']) {
+    // Plain mode declaration is unchanged: 8 text containers, no images.
+    assert.equal(layout[view].containerTotalNum, 8)
+    assert.equal(layout[view].textObject.length, 8)
+    assert.deepEqual(layout[view].imageObject, [])
+  }
+})
+
+test('version carriers and listing text limits', () => {
+  const app = readJson('../app.json')
+  const pkg = readJson('../package.json')
+  const lock = readJson('../package-lock.json')
+  assert.equal(app.version, '0.6.30')
+  assert.equal(pkg.version, app.version)
+  assert.equal(lock.version, app.version)
+  assert.equal(lock.packages[''].version, app.version)
+  assert.ok(pkg.scripts.test.includes('node --test'))
+  // Listing text for the safe-runner update job.
+  assert.ok(app.tagline.length > 0 && app.tagline.length <= 50)
+  assert.ok(app.description.length > 0 && app.description.length <= 2000)
+  for (const paragraph of app.description.split('\n\n')) {
+    assert.ok(!paragraph.includes('\n'), 'no line breaks inside a paragraph')
+  }
+  assert.ok(app.description.includes('English'))
+  assert.ok(app.description.includes('日本語'))
+})

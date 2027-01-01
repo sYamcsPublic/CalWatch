@@ -3,7 +3,7 @@
 // デプロイ: npx wrangler deploy（要 Cloudflare ログイン）
 // エンドポイント: GET /calendar / GET /calendar?year=2026&month=12
 // 表示設定はウィジェット config からクエリで渡る
-// （?dateFormat=ymd|mdy|wareki&weekStart=0|1|6&timeZone=IANA名、
+// （?language=en|ja&weekStart=0|1|6&timeZone=IANA名、
 // 未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 // 時刻はその現地時間で生成する、0.6.26）。
 
@@ -39,9 +39,9 @@ function formatDayCellHalf(day, isToday) {
 
 // カード用の曜日ヘッダー: 英語曜日（Sun〜Sat）に曜日ごとの
 // 左空白（WEEKDAY_PAD_SPACES、0.6.18実測校正）を付ける。
-// 和暦時の日本語1文字（全角20px）は空白3個（15px）で列中心へ寄せる。
-function formatWeekdayCellHalf(dow, dateFormat) {
-  if (dateFormat === 'wareki') return '   ' + WEEKDAY_JA[dow]
+// 日本語1文字（全角20px）は空白3個（15px）で列中心へ寄せる。
+function formatWeekdayCellHalf(dow, language) {
+  if (language === 'ja') return '   ' + WEEKDAY_JA[dow]
   return ' '.repeat(WEEKDAY_PAD_SPACES[dow]) + WEEKDAY_EN[dow]
 }
 
@@ -74,7 +74,7 @@ function buildCardColumns(year, month, today, options) {
   const columns = []
   for (let columnIndex = 0; columnIndex < 7; columnIndex++) {
     const dow = (options.weekStart + columnIndex) % 7
-    const lines = [formatWeekdayCellHalf(dow, options.dateFormat)]
+    const lines = [formatWeekdayCellHalf(dow, options.language)]
     for (let w = 0; w < 6; w++) {
       const day = weeks[w][columnIndex]
       lines.push(
@@ -134,15 +134,19 @@ function centerHalfWidthPx(text, widthPx) {
 // 年月日曜時分の行の実幅見積もり（プラグインの dateLineWidthPx と
 // 同じ文字種ごとの値）。一律9.1pxでは数字が多いこの行の実幅を
 // 過小評価し、中央が約5px右へ寄っていた（2026-12-21確認、0.6.15）。
+// 曜日英字は実測表。月名の英字（Jan〜Dec）とカンマは同じ実測表の
+// 傾向に合わせた見積もりで、実機未確認（プラグインと同値）。
 const DATE_LINE_LETTER_PX = {
   S: 11.5, M: 16, T: 10.5, W: 15, F: 9,
+  J: 9.5, A: 11, O: 11, N: 11, D: 11,
   u: 11, n: 10, e: 10, d: 10, h: 11, r: 7, i: 3, a: 10, t: 8, o: 11,
+  b: 9.5, c: 8, g: 10, l: 4, p: 10, v: 9, y: 10,
 }
 
 function dateLineWidthPx(text, normalizeDigits = false) {
   return [...text].reduce((a, c) => {
     if (c === ' ') return a + 5
-    // 和暦時の日本語曜日（日〜土）など非ASCIIは全角20px（0.6.23）。
+    // 日本語曜日（日〜土）など非ASCIIは全角20px（0.6.23）。
     if (c.codePointAt(0) > 127) return a + 20
     if (c === '1') return a + (normalizeDigits ? 11.5 : 8)
     if (c >= '0' && c <= '9') return a + 11.5
@@ -150,6 +154,7 @@ function dateLineWidthPx(text, normalizeDigits = false) {
     if (c === '(') return a + 7
     if (c === ')') return a + 6
     if (c === ':') return a + 4
+    if (c === ',') return a + 4
     if (c in DATE_LINE_LETTER_PX) return a + DATE_LINE_LETTER_PX[c]
     if (c >= 'A' && c <= 'Z') return a + 11
     return a + 10.5
@@ -178,6 +183,7 @@ function monthLineWidthPx(text) {
     if (c === '1') return a + 8
     if (c >= '0' && c <= '9') return a + 11.5
     if (c === '/') return a + 7
+    if (c in DATE_LINE_LETTER_PX) return a + DATE_LINE_LETTER_PX[c]
     return a + 10.5
   }, 0)
 }
@@ -185,9 +191,8 @@ function monthLineWidthPx(text) {
 // 年月の行の中央寄せ。従来（YYYY/M、baseText）の校正済み開始位置を
 // 基準に、文字列幅の差の半分だけパディングを増減して中心をそろえる。
 // YYYY/M のときは差が0で従来と完全に同じ位置になる。
-// 例（カード幅322px）: 2026/12 は空白25個。12/2026 は同じ文字の
-// 並び替えで幅が同じため空白25個のまま。令和8年12月 は幅が約38.5px
-// 広いため空白21個。
+// 例（カード幅322px）: 2026/12 は空白25個。Dec 2026 は幅が約14px
+// 広いため空白24個。令和8年12月 は幅が約38.5px広いため空白21個。
 function centerMonthLine(text, widthPx, baseText) {
   const base = baseText || text
   const centered = centerHalfWidthPx(base, widthPx)
@@ -225,25 +230,26 @@ function monthLineInWideColumn(text, baseText) {
 
 const WEEKDAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土']
+const MONTH_EN = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+]
 
-// Date Format の対象は年月の行（プラグイン／タップ時全画面では
-// 二行目、ウィジェットカードでは年月のみの一行目）に加え、
-// M/D/YYYY のときは年月日曜時分の行（タップ時全画面の一行目）の
-// 日付の並びも合わせる（0.6.24）。和暦のときだけ曜日表記を
-// 日本語にする。
-// ymd: 2026/12 / mdy: 12/2026 / wareki: 令和8年12月
-function formatMonthLine(year, month, dateFormat) {
-  if (dateFormat === 'mdy') return `${month}/${year}`
-  if (dateFormat === 'wareki') return formatWarekiMonth(year, month)
-  return `${year}/${month}`
+// 言語設定（0.6.30、旧 Date Format を廃止）。曜日・月名・年月行・
+// 日付行はすべて言語に従う。
+// en: Apr 2027 / ja: 令和9年4月（従来の和暦表示を維持）
+function formatMonthLine(year, month, language) {
+  if (language === 'ja') return formatWarekiMonth(year, month)
+  return `${MONTH_EN[month - 1]} ${year}`
 }
 
-// 年月日曜時分の行の日付部分。mdy のときだけ M/D/YYYY、それ以外は
-// YYYY/M/D。並び替えだけなので文字列幅は変わらず、中央寄せの
-// パディング計算は従来のまま合う（0.6.24確認）。
-function formatDatePart(year, month, day, dateFormat) {
-  if (dateFormat === 'mdy') return `${month}/${day}/${year}`
-  return `${year}/${month}/${day}`
+// タップ時全画面の日付行（秒なし）。
+// en: Sat, 3 Apr 2027 07:03 / ja: 2027/4/3(土)7:03
+function formatDateLine(parts, language) {
+  if (language === 'ja') {
+    return `${parts.year}/${parts.month}/${parts.day}(${WEEKDAY_JA[parts.dow]})${parts.hour}:${pad2(parts.minute)}`
+  }
+  return `${WEEKDAY_EN[parts.dow]}, ${parts.day} ${MONTH_EN[parts.month - 1]} ${parts.year} ${pad2(parts.hour)}:${pad2(parts.minute)}`
 }
 
 // 和暦の元号取得（0.6.24）。「令和」固定ではなく、実行環境の
@@ -290,12 +296,12 @@ function formatWarekiMonth(year, month) {
   return `${era.name}${eraYear === 1 ? '元' : eraYear}年${month}月`
 }
 
-function weekdayLabel(dow, dateFormat) {
-  return dateFormat === 'wareki' ? WEEKDAY_JA[dow] : WEEKDAY_EN[dow]
+function weekdayLabel(dow, language) {
+  return language === 'ja' ? WEEKDAY_JA[dow] : WEEKDAY_EN[dow]
 }
 
 // ウィジェット config（manifest.json）からクエリで渡る表示設定。
-// 未指定・不正値は既定値（YYYY/M・日曜始まり・Asia/Tokyo）にする。
+// 未指定・不正値は既定値（English・日曜始まり・Asia/Tokyo）にする。
 // timeZone はスマホのシステム設定のIANA名（例: America/New_York）。
 // Intl が受け付けない値は既定値へ落とす（クエリをそのまま
 // timeZone に渡す前に必ずここで検証する）。
@@ -312,12 +318,18 @@ function parseTimeZone(value) {
 }
 
 function parseDisplayOptions(searchParams) {
-  const dateFormat = searchParams.get('dateFormat')
+  const language = searchParams.get('language')
+  // 旧ウィジェット設定（dateFormat）が残っている端末向けの移行判定。
+  // wareki → 日本語、それ以外 → English。新規の language が優先。
+  const legacyDateFormat = searchParams.get('dateFormat')
   const weekStart = Number(searchParams.get('weekStart'))
   return {
-    dateFormat: ['ymd', 'mdy', 'wareki'].includes(dateFormat)
-      ? dateFormat
-      : 'ymd',
+    language:
+      language === 'en' || language === 'ja'
+        ? language
+        : legacyDateFormat === 'wareki'
+          ? 'ja'
+          : 'en',
     weekStart: [0, 1, 6].includes(weekStart) ? weekStart : 0,
     timeZone: parseTimeZone(searchParams.get('timeZone')),
   }
@@ -344,14 +356,17 @@ function getNowParts(timeZone) {
 }
 
 function generateCalendar(year, month, options) {
-  const displayOptions = options || { dateFormat: 'ymd', weekStart: 0 }
+  const displayOptions = options || { language: 'en', weekStart: 0 }
   const today = getToday(displayOptions.timeZone)
   const now = getNowParts(displayOptions.timeZone)
   const todayDow = new Date(today.year, today.month - 1, today.day).getDay()
   const columns = buildCardColumns(year, month, today, displayOptions)
-  const dateLine = `${formatDatePart(now.year, now.month, now.day, displayOptions.dateFormat)}(${weekdayLabel(todayDow, displayOptions.dateFormat)})${now.hour}:${pad2(now.minute)}`
+  const dateLine = formatDateLine(
+    { ...now, dow: todayDow },
+    displayOptions.language
+  )
   const baseMonthLine = `${year}/${month}`
-  const monthLine = formatMonthLine(year, month, displayOptions.dateFormat)
+  const monthLine = formatMonthLine(year, month, displayOptions.language)
   // 左から4列目（ecol3）は先頭行に年月、2行目以降にその列の曜日・日付。
   const ecol3 = [
     monthLineInWideColumn(monthLine, baseMonthLine),

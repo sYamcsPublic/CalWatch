@@ -8,8 +8,15 @@
 //   （Evenアプリ内ブラウザの表示領域が狭いため。アプリ名はEvenアプリ側の
 //   タイトルバーに出る）。
 // - カレンダープレビューはグラス閲覧と同じ順序にする。
-//   一行目=年月日曜時分秒、二行目=年月。M/D/YYYY のときは一行目の
-//   日付の並びも合わせる（0.6.24）。
+//   一行目=年月日曜時分秒、二行目=年月。表現は言語設定に従う
+//   （0.6.30。en: Sat, 3 Apr 2027 07:03:08 / Apr 2027、
+//   ja: 2027/4/3(土)7:03:08 / 令和9年4月）。
+// - 言語設定は最上位のセクションに置く（0.6.30、旧 Date Format を
+//   廃止）。固定見出しは英語先・日本語後の和英併記のままで、
+//   プレビューとグラス表示が単一言語で切り替わる。
+// - リッチ表示（既定OFF）の切替もここに置く。対象はプラグインの
+//   カレンダー本体だけで、ウィジェットとヘッダーのみ表示は
+//   プレーンテキストのままであることを注記する。
 // - 設定変更は上部のカレンダープレビューへ即時反映する。main.ts の
 //   ハンドラが updateSettings を呼び、applySettings がプレビューを
 //   作り直す（0.6.24。以前はスマホ側で変えてもプレビューが古い
@@ -21,28 +28,29 @@
 //   即時反映する。
 
 import {
-  DATE_FORMATS,
-  DATE_FORMAT_LABELS,
   DEFAULT_SETTINGS,
+  LANGUAGES,
+  LANGUAGE_LABELS,
   TIME_ZONE_OPTIONS,
   WEEK_STARTS,
   WEEK_START_LABELS,
   formatDateExample,
-  formatDatePart,
+  formatDateLine,
   formatMonthLine,
   getDeviceTimeZone,
   getZonedNowParts,
   resolveTimeZone,
   weekdayLabel,
   type CalWatchSettings,
-  type DateFormat,
+  type Language,
   type WeekStart,
 } from './settings'
 
 export interface PhoneUiHandlers {
   onHeaderPositionChange: (index: number) => void
   onScrollLockChange: (locked: boolean) => void
-  onDateFormatChange: (format: DateFormat) => void
+  onLanguageChange: (language: Language) => void
+  onRichCalendarChange: (richCalendar: boolean) => void
   onWeekStartChange: (weekStart: WeekStart) => void
   onTimeZoneChange: (timeZone: string) => void
 }
@@ -83,13 +91,8 @@ function buildCalendarPreview(card: HTMLElement): PreviewParts {
 }
 
 function clockText(settings: CalWatchSettings): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
   const now = getZonedNowParts(resolveTimeZone(settings))
-  return (
-    formatDatePart(now.year, now.month, now.day, settings.dateFormat) +
-    `(${weekdayLabel(now.dow, settings.dateFormat)})` +
-    `${now.hour}:${pad(now.minute)}:${pad(now.second)}`
-  )
+  return formatDateLine(now, settings.language, true)
 }
 
 function renderCalendarPreview(
@@ -101,7 +104,7 @@ function renderCalendarPreview(
   const month = now.month
   const today = now.day
   parts.clock.textContent = clockText(settings)
-  parts.title.textContent = formatMonthLine(year, month, settings.dateFormat)
+  parts.title.textContent = formatMonthLine(year, month, settings.language)
 
   const firstDay = new Date(year, month - 1, 1).getDay()
   const offset = (firstDay - settings.weekStart + 7) % 7
@@ -109,7 +112,7 @@ function renderCalendarPreview(
   const cells: HTMLElement[] = []
   for (let col = 0; col < 7; col++) {
     const dow = (settings.weekStart + col) % 7
-    cells.push(el('div', 'dow', weekdayLabel(dow, settings.dateFormat)))
+    cells.push(el('div', 'dow', weekdayLabel(dow, settings.language)))
   }
   for (let i = 0; i < offset; i++) cells.push(el('div', 'day', ''))
   for (let day = 1; day <= daysInMonth; day++) {
@@ -135,6 +138,32 @@ export function initPhoneUi(
   let currentSettings: CalWatchSettings = { ...DEFAULT_SETTINGS }
 
   const main = el('main', 'phone-main')
+
+  // --- Language / 言語（最上位、0.6.30） ---
+  const languageSection = el('section', 'phone-section')
+  languageSection.append(el('h2', undefined, 'Language / 言語'))
+  const languageCard = el('div', 'phone-card')
+  const languageLabel = el(
+    'label',
+    'phone-field-label',
+    'Display Language / 表示言語'
+  )
+  languageLabel.htmlFor = 'calwatch-language'
+  const languageSelect = el('select', 'phone-select')
+  languageSelect.id = 'calwatch-language'
+  for (const language of LANGUAGES) {
+    const option = el('option', undefined, LANGUAGE_LABELS[language])
+    option.value = language
+    languageSelect.append(option)
+  }
+  languageSelect.disabled = true
+  const languageExample = el('p', 'phone-note')
+  languageExample.style.margin = '12px 0 0'
+  languageSelect.addEventListener('change', () => {
+    handlers.onLanguageChange(languageSelect.value as Language)
+  })
+  languageCard.append(languageLabel, languageSelect, languageExample)
+  languageSection.append(languageCard)
 
   // --- Calendar / カレンダー ---
   const calendarSection = el('section', 'phone-section')
@@ -180,22 +209,34 @@ export function initPhoneUi(
 
   displayCard.append(el('div', 'phone-divider'))
 
-  const dateLabel = el('label', 'phone-field-label', 'Date Format / 日付形式')
-  dateLabel.htmlFor = 'calwatch-date-format'
-  const dateSelect = el('select', 'phone-select')
-  dateSelect.id = 'calwatch-date-format'
-  for (const format of DATE_FORMATS) {
-    const option = el('option', undefined, DATE_FORMAT_LABELS[format])
-    option.value = format
-    dateSelect.append(option)
-  }
-  dateSelect.disabled = true
-  const dateExample = el('p', 'phone-note')
-  dateExample.style.margin = '12px 0 0'
-  dateSelect.addEventListener('change', () => {
-    handlers.onDateFormatChange(dateSelect.value as DateFormat)
+  const richRow = el('div', 'phone-toggle-row')
+  const richText = el(
+    'div',
+    'phone-toggle-text',
+    'Rich Calendar (Prototype) / リッチ表示（試作）'
+  )
+  richText.append(
+    el(
+      'small',
+      undefined,
+      'Draws the plugin calendar as an image with a circled today and ' +
+        'dimmed weekends. The widget and the header-only view stay plain ' +
+        'text. / プラグインのカレンダーを画像で描き、今日を円で囲んで' +
+        '週末を少し暗くします。ウィジェットとヘッダーのみ表示は' +
+        'プレーンテキストのままです。'
+    )
+  )
+  const richToggle = el('label', 'phone-toggle')
+  const richInput = el('input')
+  richInput.type = 'checkbox'
+  richInput.disabled = true
+  richInput.setAttribute('aria-label', 'Rich Calendar')
+  richInput.addEventListener('change', () => {
+    handlers.onRichCalendarChange(richInput.checked)
   })
-  displayCard.append(dateLabel, dateSelect, dateExample)
+  richToggle.append(richInput, el('span', 'phone-toggle-track'))
+  richRow.append(richText, richToggle)
+  displayCard.append(richRow)
 
   displayCard.append(el('div', 'phone-divider'))
 
@@ -297,8 +338,9 @@ export function initPhoneUi(
       'スワイプ下：翌月へ（ヘッダーのみ表示中は位置を次へ）',
     'Tap: back to this month, or switch header-only view / ' +
       'タップ：今月へ戻る／ヘッダーのみ表示と切り替え',
-    'Tap + long press: menu (Scroll Lock, Date Format, Week Starts On) / ' +
-      'タップ＋長押し：メニュー（Scroll Lock、Date Format、Week Starts On）',
+    'Tap + long press: menu (Scroll Lock, Language, Week Starts On, ' +
+      'Rich Calendar) / タップ＋長押し：メニュー（スクロール固定、言語、' +
+      '週開始、リッチ表示）',
     'Double tap: exit confirmation / ダブルタップ：終了確認',
   ]) {
     helpList.append(el('li', undefined, text))
@@ -318,6 +360,7 @@ export function initPhoneUi(
   )
 
   main.append(
+    languageSection,
     calendarSection,
     displaySection,
     controlSection,
@@ -327,24 +370,19 @@ export function initPhoneUi(
   )
   root.replaceChildren(main)
 
-  const updateDateExample = (format: DateFormat) => {
-    // 表示例は日付行（年月日＋曜日）と年月行を分けて出す（0.6.25）。
-    // 以前は「2026/12/28 · 令和8年12月」と並べるだけで、和暦でも
-    // 日付行は YYYY/M/D のままで曜日だけ日本語になることや、
-    // ウィジェットカードが年月行だけであることが伝わらなかった。
+  const updateLanguageExample = (language: Language) => {
+    // 表示例は日付行と年月行を分けて出す。ウィジェットカードが
+    // 年月行だけであることも添える。
     const zoned = getZonedNowParts(resolveTimeZone(currentSettings))
-    const example = formatDateExample(
-      new Date(zoned.year, zoned.month - 1, zoned.day),
-      format
-    )
-    dateExample.textContent =
+    const example = formatDateExample(zoned, language)
+    languageExample.textContent =
       `Example: date line ${example.dateLine}, ` +
       `month line ${example.monthLine}. ` +
       'The widget card shows the month line only. / ' +
       `例：日付行 ${example.dateLine}、年月行 ${example.monthLine}。` +
       'ウィジェットカードは年月行のみ表示します。'
   }
-  updateDateExample('ymd')
+  updateLanguageExample(DEFAULT_SETTINGS.language)
 
   renderCalendarPreview(preview, currentSettings)
   const zonedDayKey = () => {
@@ -359,7 +397,7 @@ export function initPhoneUi(
     if (dayKey !== lastRenderedDay) {
       lastRenderedDay = dayKey
       renderCalendarPreview(preview, currentSettings)
-      updateDateExample(currentSettings.dateFormat)
+      updateLanguageExample(currentSettings.language)
       return
     }
     preview.clock.textContent = clockText(currentSettings)
@@ -368,10 +406,11 @@ export function initPhoneUi(
   const applySettings = (settings: CalWatchSettings) => {
     currentSettings = settings
     lockInput.checked = settings.scrollLocked
-    dateSelect.value = settings.dateFormat
+    richInput.checked = settings.richCalendar
+    languageSelect.value = settings.language
     weekSelect.value = String(settings.weekStart)
     timeZoneSelect.value = settings.timeZone
-    updateDateExample(settings.dateFormat)
+    updateLanguageExample(settings.language)
     renderCalendarPreview(preview, settings)
   }
 
@@ -380,7 +419,8 @@ export function initPhoneUi(
       applySettings(settings)
       positionSelect.value = String(headerPositionIndex)
       positionSelect.disabled = false
-      dateSelect.disabled = false
+      languageSelect.disabled = false
+      richInput.disabled = false
       weekSelect.disabled = false
       timeZoneSelect.disabled = false
       lockInput.disabled = false

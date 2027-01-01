@@ -2,13 +2,15 @@
   "name": "calwatch",
   "private": true,
   "license": "MIT",
-  "version": "0.6.29",
+  "version": "0.6.30",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "qr": "evenhub qr"
+    "qr": "evenhub qr",
+    "test": "node --test tests/calwatch.test.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@evenrealities/even_hub_sdk": "^0.0.16",

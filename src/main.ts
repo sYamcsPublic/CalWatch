@@ -40,8 +40,9 @@
 //
 //
 // 表示はバックエンドに依存せず、このファイル内で生成する。
-// 2026-12-17要望で全画面も半角ベース＋英語曜日（Sun〜Sat）に統一し、
-// 今日は [17] の括弧強調、ヘッダーは年月日時分秒を毎秒更新する。
+// 今日は [17] の括弧強調（リッチ表示では明るい円＋暗い数字）、
+// ヘッダーは年月日時分秒を毎秒更新する。0.6.30で言語設定
+// （English／日本語）を最上位にし、リッチ表示の試作を追加した。
 // 操作案内と「今日の日付」パネルは廃止。月送りは保存せず、
 // ダッシュボード表示とは連動しない（ダッシュボードは常に今月）。
 //
@@ -51,6 +52,8 @@ import {
   waitForEvenAppBridge,
   TextContainerProperty,
   TextContainerUpgrade,
+  ImageContainerProperty,
+  ImageRawDataUpdate,
   CreateStartUpPageContainer,
   RebuildPageContainer,
   OsEventTypeList,
@@ -60,26 +63,29 @@ import {
 import './phone.css'
 import { initPhoneUi } from './phone-ui'
 import {
-  DATE_FORMAT_MENU_LABELS,
   DEFAULT_SETTINGS,
   SETTINGS_STORAGE_KEY,
-  WEEK_START_SHORT_LABELS,
-  WIDGET_DATE_FORMAT_KEY,
+  WIDGET_LANGUAGE_KEY,
   WIDGET_TIME_ZONE_KEY,
   WIDGET_WEEK_START_KEY,
-  formatDatePart,
+  centerDateLine,
+  dateLineWidthPx,
+  formatDateLine,
   formatMonthLine,
   getZonedNowParts,
-  nextDateFormat,
+  menuItemLabels,
+  monthLineWidthPx,
+  nextLanguage,
   nextWeekStart,
   parseSettings,
   resolveTimeZone,
   serializeSettings,
   weekdayLabel,
   type CalWatchSettings,
-  type DateFormat,
+  type Language,
   type WeekStart,
 } from './settings'
+import { renderRichCalendarTiles } from './rich-calendar'
 
 const MIN_YEAR = 1980
 const MAX_YEAR = 2099
@@ -134,10 +140,6 @@ const WEEKDAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 // Fri-9→+1 / Sat-5.5→-0.5（空白5px単位の調整限界内）。
 const WEEKDAY_PAD_SPACES = [1, 1, 2, 1, 2, 3, 2]
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0')
-}
-
 // 文字幅の校正（2026-12-18シミュレータ実測）: 576px幅で
 // 「2026/12/18(Fri) 22:00:38」は実測約214px、半角空白は約5px。
 // 空白以外1文字あたりの実測は約9.1px（(214-5)/23）なので、
@@ -152,82 +154,11 @@ function textWidthPx(text: string): number {
   return [...text].reduce((a, c) => a + (c === ' ' ? 5 : 9.1), 0)
 }
 
-// 年月日曜時分秒の行専用の中央寄せ。0.6.14までは一律9.1px
-// 見積もり＋空白1個分左補正だったが、数字が多いこの行では
-// 実幅を過小評価してパディングが1個分多く、中央が約5px右へ
-// 寄っていた（2026-12-21確認）。0.6.15からは右寄せと同じ
-// 文字種ごとの実幅見積もり（dateLineWidthPx）で計算する。
-// 例: 2026/12/21(Mon)8:32:00 は見積もり約216px、左パディング
-// 36個（従来37個）で中心が合う計算だった。0.6.15を実機確認した
-// ところ、まだ少しだけ右にずれて見えたため（2026-12-21夜）、
-// 0.6.16では中央寄せの左パディングをさらに空白1個分（約5px）
-// 減らして、すこし左へ寄せる（年月の行の0.6.8校正と同じ考え方）。
-// 0.6.17は試作: 0.6.16の実機確認で「いい感じ」だったが、秒の
-// 一の位が1のときだけ右寄りに見えるとの指摘（2026-12-21夜）に
-// 対し、そのときだけ左パディングをさらに空白1個分減らす。
-// ただし文字種ごとの見積もりでは'1'は既に狭く見積もられており、
-// 計算上の中心は「○1秒」でむしろ約2px左寄りになるため、この
-// 補正で左へ寄りすぎて見える可能性もある。実機判定用の試作。
-// 0.6.18: シミュレータ画像6枚（2026-12-21夜）のピクセル実測で
-// 校正した。半角空白5pxちょうど、数字の送り幅は11〜12pxで平均
-// 11.5px、'1'は約8px、'/'7px、'('7px、')'6px、':'約4px、
-// 曜日はMon約37px・Fri約19pxなど文字ごとに大きく違う。
-// 実測では「○1秒」で中心はむしろ左へ寄り、0.6.17補正は
-// 左へ寄せすぎだったため外した。代わりに中央寄せのパディング
-// 計算では数字をすべて11.5pxとして扱い（normalizeDigits）、
-// 秒・分が変わっても左パディングが変わらないようにする。
-// これで「1」が入る秒だけ開始位置がかくっと動くことがなくなる
-// （文字列の右端と中心は数px動くが、開始位置は安定する）。
-// 数字を太く見積もる分、0.6.16の空白1個分左寄せ校正は
-// 相殺されるため付けない（通常秒の開始位置は0.6.16/0.6.17と
-// 同じになる計算）。
-function centerDateLine(text: string, widthPx: number): string {
-  const leftPad = Math.max(
-    0,
-    Math.round((widthPx - dateLineWidthPx(text, true)) / 2 / 5)
-  )
-  return ' '.repeat(leftPad) + text
-}
-
+// 年月日曜時分秒の行の中央寄せ・実幅見積もりは settings.ts の
+// centerDateLine / dateLineWidthPx（0.6.18実測校正。数字をすべて
+// 同じ幅として扱い、秒が変わっても開始位置を動かさない）。
 // 年月の行は0.6.8で空白1個分（約5px）左へ寄せる校正を入れた。
 // monthLineInWideColumn が同じ校正を再現する。
-
-// 年月日曜時分秒の行の実幅見積もり（中央寄せ・右寄せ共通）。
-// textWidthPx の一律9.1pxは平均値で、数字が多いこの行では実幅を
-// 約10px過小評価する（数字は'1'以外約11.5px、'1'約8pxという
-// DocsReader4EH実測ベースの記録がある）。そのため右寄せでは
-// パディングが多すぎて右端が画面端に張り付き、文字列が長いとき
-// （2桁月・2桁日・2桁時）に秒が見切れた（2026-12-20確認、0.6.14）。
-// ここでは文字種ごとに実幅寄りの値で見積もる。0.6.18で
-// シミュレータ画像6枚のピクセル実測に合わせて校正した
-// （'1'約8px、'/'7px、'('7px、')'6px、':'約4px、曜日英字は
-// DATE_LINE_LETTER_PX の実測表）。少し過大に見積もる分は
-// 右余白が数px増えるだけなので安全側に倒れる。
-// 最も長い例 2028/12/28(Wed)23:59:59 は見積もり約230pxで、
-// 右寄せでも右端が画面内に収まる。
-const DATE_LINE_LETTER_PX: Record<string, number> = {
-  S: 11.5, M: 16, T: 10.5, W: 15, F: 9,
-  u: 11, n: 10, e: 10, d: 10, h: 11, r: 7, i: 3, a: 10, t: 8, o: 11,
-}
-
-function dateLineWidthPx(text: string, normalizeDigits = false): number {
-  return [...text].reduce((a, c) => {
-    if (c === ' ') return a + 5
-    // 和暦時の日本語曜日（日〜土）など非ASCIIは全角20px。
-    // 英語曜日（Mon約37px等）より狭い分、中央寄せ・右寄せの
-    // パディングが増えて開始位置が右へ寄る（0.6.23で計算し直し）。
-    if ((c.codePointAt(0) ?? 0) > 127) return a + 20
-    if (c === '1') return a + (normalizeDigits ? 11.5 : 8)
-    if (c >= '0' && c <= '9') return a + 11.5
-    if (c === '/') return a + 7
-    if (c === '(') return a + 7
-    if (c === ')') return a + 6
-    if (c === ':') return a + 4
-    if (c in DATE_LINE_LETTER_PX) return a + DATE_LINE_LETTER_PX[c]
-    if (c >= 'A' && c <= 'Z') return a + 11
-    return a + 10.5
-  }, 0)
-}
 
 function alignHalfWidthPx(
   text: string,
@@ -278,35 +209,40 @@ const HEADER_POSITION_LABELS = [
   'Top Left / 左上',
 ] as const
 
-// スマホ側画面とグラス側メニューで共有する設定（0.6.22、0.6.23で
-// Date Format のグラス／ウィジェット反映と Week Starts On を追加）。
+// スマホ側画面とグラス側メニューで共有する設定。
 // タイムゾーンだけはスマホ側画面でのみ変更する（0.6.27、グラス側
 // メニューには入れない）。保存はSDK localStorage。配置位置キーは
 // 従来どおり別に保持する。
-// Date Format は年月の行（二行目）に加え、M/D/YYYY のときは
-// 年月日曜時分秒の行の日付の並びも変える（0.6.24）。和暦のときだけ
-// 曜日表記（一行目と曜日行）を日本語にする（settings.ts参照）。
+// 0.6.30で Date Format を廃止し、言語設定（English／日本語）を
+// 最上位にした。曜日・月名・年月行・日付行・メニュー文言は言語に
+// 従う（settings.ts参照）。リッチ表示の切替もメニューに入れる。
 let settings: CalWatchSettings = { ...DEFAULT_SETTINGS }
 
 // グラス側メニュー項目ID。文言は現在状態ではなく切り替え先を示す。
 const MENU_ITEM_SCROLL_LOCK = 1
-const MENU_ITEM_DATE_FORMAT = 2
+const MENU_ITEM_LANGUAGE = 2
 const MENU_ITEM_WEEK_START = 3
+const MENU_ITEM_RICH_CALENDAR = 4
 
 function buildMenuObject(): MenuContainerProperty {
+  const labels = menuItemLabels(settings)
   return new MenuContainerProperty({
     menuItems: [
       new MenuItemProperty({
         itemID: MENU_ITEM_SCROLL_LOCK,
-        itemName: settings.scrollLocked ? 'Unlock Scroll' : 'Lock Scroll',
+        itemName: labels.scrollLock,
       }),
       new MenuItemProperty({
-        itemID: MENU_ITEM_DATE_FORMAT,
-        itemName: `Date: ${DATE_FORMAT_MENU_LABELS[nextDateFormat(settings.dateFormat)]}`,
+        itemID: MENU_ITEM_LANGUAGE,
+        itemName: labels.language,
       }),
       new MenuItemProperty({
         itemID: MENU_ITEM_WEEK_START,
-        itemName: `Week: ${WEEK_START_SHORT_LABELS[nextWeekStart(settings.weekStart)]}`,
+        itemName: labels.weekStart,
+      }),
+      new MenuItemProperty({
+        itemID: MENU_ITEM_RICH_CALENDAR,
+        itemName: labels.richCalendar,
       }),
     ],
   })
@@ -319,12 +255,12 @@ const HEADER_POSITION_STORAGE_KEY = 'calwatch.headerPositionIndex'
 
 function headerText(): string {
   const now = getZonedNowParts(resolveTimeZone(settings))
-  // M/D/YYYY のときはこの行の日付の並びも合わせる（0.6.24）。
-  // 並び替えだけなので文字列幅は変わらず、中央寄せ・右寄せの
-  // パディング計算は従来のまま合う。タイムゾーンが変わっても
-  // 桁数構成は同じ（時だけ1〜2桁）ため、中央寄せ・右寄せの
-  // パディング計算も従来のまま合う（0.6.27確認）。
-  const dateLine = `${formatDatePart(now.year, now.month, now.day, settings.dateFormat)}(${weekdayLabel(now.dow, settings.dateFormat)})${now.hour}:${pad2(now.minute)}:${pad2(now.second)}`
+  // 言語で表現が変わる（en: Sat, 3 Apr 2027 07:03:08 /
+  // ja: 2027/4/3(土)7:03:08）。中央寄せは数字をすべて同じ幅として
+  // 計算するため、秒・分が変わっても開始位置は動かない
+  // （centerDateLine の normalizeDigits）。曜日・月名・日の桁数が
+  // 変わる日付変更のときだけパディングが変わり得る。
+  const dateLine = formatDateLine(now, settings.language, true)
   if (headerOnly)
     return alignHalfWidthPx(dateLine, 576, HEADER_POSITIONS[headerPositionIndex].align)
   // ヘッダーは年月日曜時分秒の1行だけ（y=6）。
@@ -360,31 +296,16 @@ const MONTH_COLUMN_X = 125
 const MONTH_COLUMN_PAD_SPACES = 25
 const MONTH_COLUMN_LINE_PREFIX = ' '.repeat(28)
 
-// 年月の行の実幅見積もり（中央寄せの再計算用、0.6.23）。
-// 数字は'1'約8px・他約11.5px、'/'約7px、漢字は全角20px。
-// 例: 2026/12 と 12/2026 は同じ文字の並び替えで約72.5px、
-// 令和8年12月 は漢字4文字を含み約111px。
-function monthLineWidthPx(text: string): number {
-  return [...text].reduce((a, c) => {
-    if (c === ' ') return a + 5
-    if ((c.codePointAt(0) ?? 0) > 127) return a + 20
-    if (c === '1') return a + 8
-    if (c >= '0' && c <= '9') return a + 11.5
-    if (c === '/') return a + 7
-    return a + 10.5
-  }, 0)
-}
-
 function monthLineInWideColumn(year: number, month: number): string {
-  // 年月の行（二行目）。M/D/YYYY では一行目の並びも変わる。
-  const text = formatMonthLine(year, month, settings.dateFormat)
+  // 年月の行（二行目）。en: Apr 2027 / ja: 令和9年4月。
+  const text = formatMonthLine(year, month, settings.language)
   const baseText = `${year}/${month}`
   // 従来（YYYY/M）の校正済み開始位置を基準に、文字列幅の差の
   // 半分だけパディングを増減して中心をそろえる。YYYY/M のときは
   // 差が0で従来と完全に同じ位置になる。
-  // 例: 2026/12 は空白25個（開始x=250）。12/2026 は同じ文字の
-  // 並び替えで幅が同じため空白25個のまま。令和8年12月 は幅が約38.5px
-  // 広いため空白21個（開始x=230、中心はほぼ同じ）。
+  // 例: 2026/12 は空白25個（開始x=250）。Dec 2026 は幅が約14px広い
+  // ため空白24個。令和8年12月 は幅が約38.5px広いため空白21個
+  // （開始x=230、中心はほぼ同じ）。
   const basePad =
     Math.round((576 - textWidthPx(baseText)) / 2 / 5) -
     1 -
@@ -415,8 +336,15 @@ const phoneUi = initPhoneUi(HEADER_POSITION_LABELS, {
     void rebuildCurrent()
     phoneUi.setStatus('Saved / 保存しました')
   },
-  onDateFormatChange: (format: DateFormat) => {
-    settings = { ...settings, dateFormat: format }
+  onLanguageChange: (language: Language) => {
+    settings = { ...settings, language }
+    phoneUi.updateSettings(settings)
+    void saveSettings()
+    void rebuildCurrent()
+    phoneUi.setStatus('Saved / 保存しました')
+  },
+  onRichCalendarChange: (richCalendar: boolean) => {
+    settings = { ...settings, richCalendar }
     phoneUi.updateSettings(settings)
     void saveSettings()
     void rebuildCurrent()
@@ -466,7 +394,7 @@ async function saveSettings(): Promise<void> {
     // config.source.localStorage → data.request.query で
     // バックエンドへ渡る）。設定画面を閉じるとEvenアプリが
     // 設定を読み直してウィジェットを再取得する（公式ドキュメント）。
-    await bridge.setLocalStorage(WIDGET_DATE_FORMAT_KEY, settings.dateFormat)
+    await bridge.setLocalStorage(WIDGET_LANGUAGE_KEY, settings.language)
     await bridge.setLocalStorage(
       WIDGET_WEEK_START_KEY,
       String(settings.weekStart)
@@ -509,11 +437,11 @@ function buildColumnText(columnIndex: number): string {
   const daysInMonth = new Date(current.year, current.month, 0).getDate()
   const firstDay = new Date(current.year, current.month - 1, 1).getDay()
   const offset = (firstDay - settings.weekStart + 7) % 7
-  // 曜日行: 英語は曜日ごとの左空白（実測校正）、和暦時の日本語1文字は
+  // 曜日行: 英語は曜日ごとの左空白（実測校正）、日本語1文字は
   // 全角20pxのため空白3個（15px）で列中心へ寄せる。
   const weekdayLine =
-    settings.dateFormat === 'wareki'
-      ? '   ' + weekdayLabel(dow, settings.dateFormat)
+    settings.language === 'ja'
+      ? '   ' + weekdayLabel(dow, settings.language)
       : ' '.repeat(WEEKDAY_PAD_SPACES[dow]) + WEEKDAY_EN[dow]
   const lines = [weekdayLine]
   for (let w = 0; w < 6; w++) {
@@ -566,6 +494,77 @@ function buildContainers() {
       })
     }),
   ]
+}
+
+// リッチ表示（0.6.30試作、既定OFF）: カレンダー本体だけを画像タイル
+// 4枚（161×112px、プラグイン画像上限288×144px・4個以内）で描く。
+// ヘッダー（毎秒の時計）はテキストのまま。入力は全面の透明な
+// テキストコンテナが受け取る。コンテナはテキスト2＋画像4＝6個で、
+// プレーンモードの8テキストコンテナとは別構成。ヘッダーのみ表示では
+// リッチを使わず、従来の位置循環をそのまま維持する。
+// 画像の生成・送信は月送り・設定変更・日付変更のときだけで、
+// 毎秒はヘッダーのテキスト更新のみ（renderCurrent / setInterval）。
+let richActive = false
+
+function richEnabled(): boolean {
+  return settings.richCalendar && !headerOnly
+}
+
+function buildRichPage() {
+  const tiles = renderRichCalendarTiles({
+    year: current.year,
+    month: current.month,
+    today,
+    language: settings.language,
+    weekStart: settings.weekStart,
+  })
+  return {
+    tiles,
+    page: new RebuildPageContainer({
+      containerTotalNum: 6,
+      textObject: [
+        new TextContainerProperty({
+          xPosition: 0,
+          yPosition: 0,
+          width: 576,
+          height: 288,
+          borderWidth: 0,
+          paddingLength: 0,
+          containerID: 2,
+          containerName: 'capture',
+          content: ' ',
+          isEventCapture: 1,
+          zOrderIndex: 0,
+        }),
+        new TextContainerProperty({
+          xPosition: 0,
+          yPosition: 6,
+          width: 576,
+          height: 28,
+          borderWidth: 0,
+          paddingLength: 0,
+          containerID: ID_HEADER,
+          containerName: 'header',
+          content: headerText(),
+          isEventCapture: 0,
+          zOrderIndex: 9,
+        }),
+      ],
+      imageObject: tiles.map(
+        (tile, index) =>
+          new ImageContainerProperty({
+            xPosition: tile.xPosition,
+            yPosition: tile.yPosition,
+            width: tile.width,
+            height: tile.height,
+            containerID: tile.containerID,
+            containerName: tile.containerName,
+            zOrderIndex: 2 + index,
+          })
+      ),
+      menuObject: buildMenuObject(),
+    }),
+  }
 }
 
 async function createStartUpWithRetry(): Promise<boolean> {
@@ -629,7 +628,7 @@ void (async () => {
   }
   phoneUi.setReady(settings, headerPositionIndex)
   // 既存ユーザーのミラーキーを埋める（0.6.23より前は未保存のため）。
-  // これがないとウィジェットは既定値（YYYY/M・日曜始まり・Asia/Tokyo）
+  // これがないとウィジェットは既定値（English・日曜始まり・Asia/Tokyo）
   // で取得する。タイムゾーンもここで保存されるため、更新後に一度
   // アプリを開くまではウィジェットは従来どおり日本時間で表示される。
   // 手動選択済みの場合は、その地域がここで改めて保存される。
@@ -638,6 +637,13 @@ void (async () => {
 })()
 
 async function renderCurrent(): Promise<void> {
+  // リッチ表示中はカレンダー本体が画像のため、月・日付・設定の
+  // 変化ではページを作り直してタイルを送り直す。毎秒の時計は
+  // setInterval 側でヘッダーだけを更新するのでここには来ない。
+  if (richActive && richEnabled()) {
+    await rebuildCurrent()
+    return
+  }
   await bridge.textContainerUpgrade(
     new TextContainerUpgrade({
       containerID: ID_HEADER,
@@ -659,7 +665,34 @@ async function renderCurrent(): Promise<void> {
 // 位置変更・ヘッダのみ表示の出入りで header の y/高さが変わるときは、
 // 同じ8コンテナでページを作り直す。textContainerUpgrade では位置を
 // 変えられないため。失敗したら通常のテキスト更新にフォールバックする。
+// リッチ表示のときは画像タイル構成で作り直し、タイルを送る。
+// リッチ構成が実機に拒否されたらプレーン構成へ落として表示を守る
+// （設定自体はONのまま残り、次回の作り直しで再試行する）。
 async function rebuildCurrent(): Promise<void> {
+  if (richEnabled()) {
+    try {
+      const { tiles, page } = buildRichPage()
+      const ok = await bridge.rebuildPageContainer(page)
+      if (!ok) throw new Error('rebuildPageContainer returned false')
+      for (const tile of tiles) {
+        await bridge.updateImageRawData(
+          new ImageRawDataUpdate({
+            containerID: tile.containerID,
+            containerName: tile.containerName,
+            imageData: tile.png,
+          })
+        )
+      }
+      richActive = true
+      return
+    } catch (error) {
+      console.error('Cal Watch plugin: rich calendar failed, plain fallback:', error)
+      richActive = false
+      // プレーン構成で作り直す（下へ続く）。
+    }
+  } else {
+    richActive = false
+  }
   const ok = await bridge.rebuildPageContainer(
     new RebuildPageContainer({
       containerTotalNum: 8,
@@ -669,7 +702,9 @@ async function rebuildCurrent(): Promise<void> {
   )
   if (!ok) {
     console.error('Cal Watch plugin: rebuildPageContainer failed')
-    await renderCurrent()
+    // リッチ構成のまま残っている場合はテキスト更新先が無いため、
+    // ここでは何もしない（次の操作で作り直しを再試行する）。
+    if (!richActive) await renderCurrent()
   }
 }
 
@@ -760,8 +795,13 @@ bridge.onEvenHubEvent((event) => {
       void saveSettings()
       phoneUi.updateSettings(settings)
       void rebuildCurrent()
-    } else if (menuItemClickEvent.itemID === MENU_ITEM_DATE_FORMAT) {
-      settings = { ...settings, dateFormat: nextDateFormat(settings.dateFormat) }
+    } else if (menuItemClickEvent.itemID === MENU_ITEM_LANGUAGE) {
+      settings = { ...settings, language: nextLanguage(settings.language) }
+      void saveSettings()
+      phoneUi.updateSettings(settings)
+      void rebuildCurrent()
+    } else if (menuItemClickEvent.itemID === MENU_ITEM_RICH_CALENDAR) {
+      settings = { ...settings, richCalendar: !settings.richCalendar }
       void saveSettings()
       phoneUi.updateSettings(settings)
       void rebuildCurrent()

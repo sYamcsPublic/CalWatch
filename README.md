@@ -11,20 +11,28 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.29` (Beta)
+- Current version: `0.6.30` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
 - Privacy: the widget fetches calendar text from the developer's backend
   (`calwatch-backend.syamcspublic.workers.dev`), sending only display
-  settings (date format, week start, time zone name) as query parameters.
+  settings (language, week start, time zone name) as query parameters.
   No schedule or personal data is collected. On first install the widget
   uses Asia/Tokyo until you open the app once.
   プライバシー：ウィジェットは開発者のバックエンド
   （`calwatch-backend.syamcspublic.workers.dev`）からカレンダー文字列を
-  取得し、表示設定（書式・週開始・タイムゾーン名）だけをクエリで
+  取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.30: replaced Date Format with a top-level Language setting
+  (English / Japanese). English shows `Sat, 3 Apr 2027 07:03:08` and
+  `Apr 2027`; Japanese keeps the previous Wareki expression. Old saved
+  Date Format values migrate (Wareki → Japanese, others → English).
+  Added an optional rich calendar prototype (default off) that draws the
+  plugin calendar as an image; the widget stays plain text. `app.json`
+  now carries `tagline` / `description` listing text, and `npm test`
+  runs the regression tests.
 - 0.6.29: declared `min_app_version: 2.5.0`, bilingual network permission
   description, widget manifest interval compatibility field, and earlier
   first draw on glasses (default settings first, then saved settings) with
@@ -37,21 +45,25 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 ## What you see / 表示内容
 
-All glasses views use the fixed system font, half-width characters, and
-`[28]`-style brackets around today. There is no holiday display.
+Plain glasses views use the fixed system font, half-width characters, and
+`[28]`-style brackets around today. The optional rich calendar prototype
+(plugin only, default off) draws the grid as an image instead. There is
+no holiday display.
 
 | Surface | Size | Header | Notes |
 |---|---|---|---|
-| Dashboard widget card | 352×288 | Month line only, e.g. `2026/12` | Always the current month in the selected time zone. Refreshed every 60 seconds. |
+| Dashboard widget card | 352×288 | Month line only, e.g. `Dec 2026` | Always the current month in the selected time zone. Refreshed every 60 seconds. |
 | Widget expanded view | 576×288 | Date line with time (to the minute) + month line | Opened by tapping the widget. Seconds cannot be shown because widget data refreshes at most every 60 seconds. |
 | Plugin | 576×288 | Date line with seconds + month line | Generated locally in the plugin; the clock updates every second and "today" follows midnight. You can browse other months. |
 | Phone settings screen | Even app WebView | Current-month preview | Settings changes are reflected in the preview immediately. |
 
-The header lines look like this (Monday, 28 December 2026, default
-settings). The month grid under them is the one in the image above.
+The header lines look like this (Saturday, 3 April 2027, English). The
+month grid under them is the one in the image above.
 
-- Date line (plugin, with seconds): `2026/12/28(Mon)17:50:24`
-- Month line: `2026/12`
+- Date line (plugin, with seconds): `Sat, 3 Apr 2027 07:03:08`
+- Date line (expanded view, to the minute): `Sat, 3 Apr 2027 07:03`
+- Month line: `Apr 2027`
+- Japanese: `2027/4/3(土)7:03:08` and `令和9年4月`
 
 The dashboard card shows only the month line above the grid; the expanded
 view and the plugin show both lines.
@@ -63,7 +75,7 @@ view and the plugin show both lines.
 | Swipe up | Previous month. In header-only view, move the header to the previous position. |
 | Swipe down | Next month. In header-only view, move the header to the next position. |
 | Tap | If another month is shown, return to this month. If this month is shown, toggle between the calendar and the header-only view. |
-| Tap + long press | Open the glasses menu (Scroll Lock, Date Format, Week Starts On). Menu items show the value you will switch to, not the current value. |
+| Tap + long press | Open the glasses menu (Scroll Lock, Language, Week Starts On, Rich Calendar). Menu items show the value you will switch to, not the current value, in the current display language. |
 | Long press | Return to this month (auxiliary; a long press right after a tap may be taken by the OS menu). |
 | Double tap | Exit confirmation dialog. |
 
@@ -89,25 +101,30 @@ header position keeps its own long-standing key
 
 | Setting | Values | Applies to |
 |---|---|---|
+| Language | English / Japanese | Top-level setting, first on the phone screen. Weekday, month name, month line, date line, and glasses menu wording everywhere; see below |
 | Header Position | 7 positions (see above) | Plugin header-only view |
-| Date Format | `YYYY/MM/DD` / `M/D/YYYY` / `Wareki / 和暦` | Month line everywhere; see below |
+| Rich Calendar (Prototype) | On / Off (default Off) | Plugin calendar body only; widget and header-only view stay plain text |
 | Week Starts On | Sunday / Monday / Saturday | Phone preview, plugin, widget card, expanded view |
 | Scroll Lock | On / Off | While on, scrolling on the glasses changes neither the month nor the header position |
 | Time Zone | Auto (System) / Tokyo / Singapore / London / Paris-Berlin / New York / Chicago / Los Angeles / Honolulu / Sydney / UTC | Phone preview, plugin, widget card, expanded view. Phone screen only; not in the glasses menu |
 
-### Date Format in detail
+### Language in detail
 
-Date Format changes the month line (the second line in the plugin and
-expanded view, the only header line on the widget card). With `M/D/YYYY`
-the date line follows the same order. With Wareki the month line uses the
-Japanese era and weekday labels become Japanese, while the date line stays
-in `YYYY/M/D` order.
+Language is the top-level setting. It drives the weekday labels, month
+names, the month line (the second line in the plugin and expanded view,
+the only header line on the widget card), the date line, and the glasses
+menu wording on every surface. Fixed headings on the phone screen stay
+bilingual (English first, Japanese second) so the setting itself can
+always be found; the preview and the glasses follow the chosen language.
 
-| Format | Date line example | Month line example | Weekdays |
+| Language | Date line example | Month line example | Weekdays |
 |---|---|---|---|
-| `YYYY/MM/DD` | `2026/12/28(Mon)` | `2026/12` | Sun–Sat |
-| `M/D/YYYY` | `12/28/2026(Mon)` | `12/2026` | Sun–Sat |
-| `Wareki / 和暦` | `2026/12/28(月)` | `令和8年12月` | 日–土 |
+| English | `Sat, 3 Apr 2027 07:03:08` | `Apr 2027` | Sun–Sat |
+| Japanese | `2027/4/3(土)7:03:08` | `令和9年4月` | 日–土 |
+
+Japanese keeps the previous Wareki expression exactly. Settings saved by
+older versions migrate once: Wareki becomes Japanese, `YYYY/MM/DD` and
+`M/D/YYYY` become English, and the old value is not written back.
 
 The era is not hard-coded. It comes from the runtime's Japanese calendar
 data (`Intl.DateTimeFormat` with `ja-JP-u-ca-japanese`), so browsing to a
@@ -117,6 +134,38 @@ the runtime's calendar data is updated. The month line is judged by the
 15th of the month, so a month in which the era changes mid-month is shown
 with the era in effect on the 15th. A small era table is kept as a fallback
 for runtimes without Japanese calendar support.
+
+### Rich calendar prototype
+
+Rich Calendar (default off, phone setting and glasses menu) draws the
+plugin calendar body — month line, weekday row, and the six week rows —
+as an image: a circled today instead of `[28]` brackets, dimmed weekend
+columns, and faint rules. The header clock stays plain text and updates
+every second; the image is regenerated and sent only when the month,
+settings, or date change, never per second. If the glasses reject the
+image page, the plugin falls back to the plain text page.
+
+Measured limits behind the scope (pinned in `tests/calwatch.test.mjs`):
+
+- The grid area is 322×224px. Plugin image containers allow at most
+  288×144px and 4 per view, so the canvas is split into four 161×112px
+  tiles (2×2) plus header and input-capture text containers: 6
+  containers total, versus 8 text containers in plain mode.
+- Each tile is an 18,212-byte grayscale PNG (stored DEFLATE, no
+  compression), 72,848 bytes for all four, sent only on change.
+- The widget stays plain text: widget image containers are at most
+  100×100px × 4, reaching only 200×200px — short of the 322×224px grid
+  in both dimensions — and the widget layout is a static declaration, so
+  adding image containers there would also change the default plain
+  mode. The header-only view also stays plain text so its position
+  cycle is unchanged.
+- Glyphs come from a pre-rendered atlas generated from OFL fonts (Noto
+  Sans SemiBold and Noto Sans CJK JP; see `licenses/` and
+  `scripts/generate-rich-font-atlas.py`), following the Next Ride atlas
+  method. That atlas itself only carries digits and a few letters, so it
+  could not render weekday/month names or Japanese kanji. No font file
+  ships and nothing is fetched at runtime; the atlas data is text
+  (base64), so it travels through the normal source push.
 
 ### Time zone
 
@@ -156,7 +205,9 @@ CalWatch/
 │   ├── main.ts               # Plugin view: month grid, browsing, per-second clock, glasses menu
 │   ├── phone-ui.ts           # Phone settings screen (Even app WebView)
 │   ├── phone.css             # Phone screen styles
-│   └── settings.ts           # Shared settings, date/week formatting, Wareki era handling
+│   ├── settings.ts           # Shared settings, language expressions, Wareki era handling
+│   ├── rich-calendar.ts      # Rich calendar prototype: atlas rendering, PNG tiles
+│   └── rich-font-atlas-data.ts # Generated glyph atlas (base64 text)
 ├── public/widget/
 │   ├── layout.json           # Widget card / expanded layout (header + 7 column containers)
 │   ├── manifest.json         # Widget data source, bindings, config, preview defaultData
@@ -165,7 +216,11 @@ CalWatch/
 │   ├── worker.js             # Calendar generation API (Cloudflare Workers, production)
 │   └── server.cjs            # Same responses in Node, for local checks
 ├── scripts/
-│   └── make-listing-icon.mjs # Generates the Even Hub listing icon
+│   ├── make-listing-icon.mjs # Generates the Even Hub listing icon
+│   └── generate-rich-font-atlas.py # Regenerates the rich glyph atlas
+├── tests/
+│   └── calwatch.test.mjs     # Regression tests (npm test)
+├── licenses/                 # OFL texts for the rich atlas fonts
 ├── docs/images/
 │   └── widget-preview.svg    # README illustration of the widget card
 ├── wrangler.toml             # Cloudflare Workers deployment settings
@@ -190,19 +245,22 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?dateFormat=ymd|mdy|wareki&weekStart=0|1|6&timeZone=America/New_York
+    ?language=en|ja&weekStart=0|1|6&timeZone=America/New_York
 ```
 
 - The response contains `header` / `col0`–`col6` for the card and
   `headerExpanded` / `ecol0`–`ecol6` for the expanded view. Column strings
   are identical between the two; the expanded header adds the date and time.
 - `?year=2026&month=12` is also accepted for manual checks. Missing or
-  invalid values fall back to the defaults (`YYYY/MM/DD`, Sunday start,
-  `Asia/Tokyo`). The `timeZone` value is validated with `Intl` before use.
+  invalid values fall back to the defaults (English, Sunday start,
+  `Asia/Tokyo`). A legacy `dateFormat` parameter from older widget
+  configs is still accepted for migration (`wareki` → Japanese, others →
+  English). The `timeZone` value is validated with `Intl` before use.
+  The response is about 1.1KB, far below the 256KB widget limit.
 - Settings reach the widget through the official config mechanism:
   `manifest.json` declares `config.source.localStorage` entries that the
   Even app passes as query parameters. The app mirrors the values into
-  `calwatch.widget.dateFormat` / `calwatch.widget.weekStart` /
+  `calwatch.widget.language` / `calwatch.widget.weekStart` /
   `calwatch.widget.timeZone` for this purpose. The config entries are not
   `required`, so the widget still loads with defaults before the app has
   ever been opened.
@@ -215,10 +273,11 @@ without deploying.
 
 ### Text layout on the glasses
 
-The glasses text is a fixed system font (size 20, line height 28px,
-top-left aligned); custom fonts are not available, and image containers
-(max 100×100px, at most 4 per view) cannot cover a whole calendar, so the
-grid is drawn as text.
+The plain glasses text is a fixed system font (size 20, line height 28px,
+top-left aligned); custom fonts are not available for text. Widget image
+containers (max 100×100px, at most 4 per view) cannot cover a whole
+calendar, so the widget grid is drawn as text. The plugin rich prototype
+is the one image exception (see above).
 
 - Each weekday column is its own text container: 7 columns plus the header
   use all 8 containers allowed per view. Column pitch is 46px
@@ -231,10 +290,12 @@ grid is drawn as text.
   `Fri` to about 37px for `Mon`), center each value in its column.
 - Header lines are centered with the same measured widths. For the
   per-second clock, digits are treated at one nominal width so the start
-  position does not jump as seconds change. `M/D/YYYY` only reorders the
-  same digits and slashes, so its width — and padding — matches
-  `YYYY/MM/DD`. The Wareki month line is wider (four kanji) and is centered
-  with fewer leading spaces; Japanese weekday labels are centered likewise.
+  position does not jump as seconds change (English also zero-pads the
+  hour, so its padding is constant all day; Japanese keeps the unpadded
+  hour). Month-name letters (`Jan`–`Dec`) and the comma use estimates
+  following the measured table and still need device confirmation. The
+  Wareki month line is wider (four kanji) and is centered with fewer
+  leading spaces; Japanese weekday labels are centered likewise.
 - A two-month view was tried and dropped: padding in ~5px steps makes
   column error accumulate to the right, so the app shows one month.
 
@@ -252,11 +313,14 @@ Setup:
 ```powershell
 cd CalWatch
 npm ci
+npm test
+npx tsc --noEmit
 ```
 
 ### Release sequence
 
-Bump the version in both `app.json` and `package.json` first, then run the
+Bump the version in `app.json`, `package.json`, and both root entries of
+`package-lock.json` first, then run the
 steps that match what changed (see the surface table above). The full
 sequence is:
 
@@ -269,7 +333,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.29 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.30 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:
@@ -333,10 +397,11 @@ it needs no version bump, pack, upload, or promotion.
 | Item | Limit |
 |---|---|
 | Widget refresh interval | Minimum 60 seconds (this app uses 60) |
-| Text containers | At most 8 per view (every view here uses exactly 8) |
-| Image containers | At most 4 per view (unused) |
+| Text containers | At most 8 per view (plain views use exactly 8; rich plugin uses 2 text + 4 image) |
+| Image containers | At most 4 per view; plugin max 288×144px each, widget max 100×100px each |
+| Widget response | At most 256KB (this app: about 1.1KB) |
 | Widget endpoint | HTTPS required for release packages |
-| Font | Fixed system font, size 20, line height 28px; no custom fonts |
+| Font | Fixed system font, size 20, line height 28px for text; rich prototype uses a pre-rendered glyph atlas |
 
 Notifications are not implemented. The calendar shows dates only — no
 events, holidays, or schedule data — and no personal information is
@@ -345,4 +410,6 @@ collected or sent anywhere.
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE)
-file for details.
+file for details. The rich calendar glyph atlas was rendered from OFL
+fonts (Noto Sans SemiBold, Noto Sans CJK JP); their licence texts are in
+`licenses/`.

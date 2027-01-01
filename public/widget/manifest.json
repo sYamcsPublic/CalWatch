@@ -56,8 +56,8 @@
       "method": "GET",
       "url": "https://calwatch-backend.syamcspublic.workers.dev/calendar",
       "query": {
-        "dateFormat": {
-          "from": "config.dateFormat"
+        "language": {
+          "from": "config.language"
         },
         "weekStart": {
           "from": "config.weekStart"
@@ -91,7 +91,7 @@
   },
   "defaultData": {
     "response": {
-      "header": "                         2026/12",
+      "header": "                        Dec 2026",
       "col0": " Sun\n \n　6\n   13\n   20\n   27\n ",
       "col1": " Mon\n \n　7\n   14\n   21\n  [28]\n ",
       "col2": "  Tue\n     1\n　8\n   15\n   22\n   29\n ",
@@ -99,17 +99,17 @@
       "col4": "  Thu\n　3\n   10\n   17\n   24\n   31\n ",
       "col5": "   Fri\n　4\n   11\n   18\n   25\n \n ",
       "col6": "  Sat\n　5\n   12\n   19\n   26\n \n ",
-      "headerExpanded": "                                     2026/12/28(Mon)16:24",
+      "headerExpanded": "                                     Mon, 28 Dec 2026 16:24",
       "ecol0": " Sun\n \n　6\n   13\n   20\n   27\n ",
       "ecol1": " Mon\n \n　7\n   14\n   21\n  [28]\n ",
       "ecol2": "  Tue\n     1\n　8\n   15\n   22\n   29\n ",
-      "ecol3": "                         2026/12\n                             Wed\n                            　2\n                            　9\n                               16\n                               23\n                               30\n                             ",
+      "ecol3": "                        Dec 2026\n                             Wed\n                            　2\n                            　9\n                               16\n                               23\n                               30\n                             ",
       "ecol4": "  Thu\n　3\n   10\n   17\n   24\n   31\n ",
       "ecol5": "   Fri\n　4\n   11\n   18\n   25\n \n ",
       "ecol6": "  Sat\n　5\n   12\n   19\n   26\n \n "
     },
     "config": {
-      "dateFormat": "ymd",
+      "language": "en",
       "weekStart": "0",
       "timeZone": "Asia/Tokyo"
     }
@@ -117,16 +117,15 @@
   "layout": "layout.json",
   "icon": "icon.png",
   "config": {
-    "dateFormat": {
+    "language": {
       "type": "string",
       "source": {
-        "localStorage": "calwatch.widget.dateFormat"
+        "localStorage": "calwatch.widget.language"
       },
       "required": false,
       "enum": [
-        "ymd",
-        "mdy",
-        "wareki"
+        "en",
+        "ja"
       ]
     },
     "weekStart": {

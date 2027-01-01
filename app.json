@@ -4,6 +4,8 @@
   "min_sdk_version": "0.0.16",
   "min_app_version": "2.5.0",
   "name": "Cal Watch",
+  "tagline": "Monthly calendar for Even G2 glasses",
+  "description": "Cal Watch shows a full monthly calendar on Even G2: on the dashboard widget, in the widget's expanded view, and as a plugin with a per-second clock. Browse other months by swiping, tap to return to this month or switch to a header-only clock view, and use the glasses menu or the phone settings screen to change settings.\n\nChoose English or Japanese as the display language. English shows dates like Sat, 3 Apr 2027 and Apr 2027; Japanese keeps the Wareki era month line with Japanese weekday labels. Week start (Sunday, Monday, or Saturday), scroll lock, header position, and time zone (auto or a representative city for use as a world clock) are also adjustable. An optional rich calendar prototype draws the plugin calendar as an image with a circled today and dimmed weekends; the widget stays plain text.\n\nNo account or calendar-service sign-in is required, and Cal Watch does not read your schedule. The widget fetches calendar text from the developer's backend, sending only display settings (language, week start, and time zone name). No schedule or personal data is collected.\n\nCal WatchはEven G2に月間カレンダー全体を表示します。ダッシュボードウィジェット、タップ時全画面、毎秒更新の時計付きプラグインで使えます。スワイプで他の月を見たり、タップで今月へ戻ったりヘッダーのみ表示へ切り替えたりでき、設定はグラス側メニューとスマホ側画面の両方から変更できます。\n\n表示言語はEnglishと日本語から選べます。EnglishではSat, 3 Apr 2027やApr 2027のように表示し、日本語では和暦の年月行と日本語の曜日表記を維持します。週の始まり（日曜・月曜・土曜）、スクロールロック、ヘッダー位置、タイムゾーン（自動、または世界時計として使う代表都市）も調整できます。任意のリッチ表示（試作）ではプラグインのカレンダーを画像で描き、今日を円で囲んで週末を少し暗くします。ウィジェットはプレーンテキストのままです。\n\nアカウントやカレンダーサービスへのサインインは不要で、予定を読み取ることもありません。ウィジェットは開発者のバックエンドからカレンダー文字列を取得し、表示設定（言語・週開始・タイムゾーン名）だけを送ります。予定や個人情報は収集しません。",
   "package_id": "com.syamcs.calwatch",
   "permissions": [
     {
@@ -18,5 +20,5 @@
     "ja",
     "en"
   ],
-  "version": "0.6.29"
+  "version": "0.6.30"
 }
