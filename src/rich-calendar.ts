@@ -30,9 +30,12 @@
 //   毎秒生成にはならない。カード／全画面は同じタイルを共有し
 //   （layout.json の同名コンテナ＋同一binding）、応答に載るのは
 //   4枚分だけ。
-// - 意匠（0.6.31是正）: 罫線なし、週末減光は維持、今日はセル内に
-//   収まる楕円の輪郭で囲む（0.6.30の明るい円盤は2桁数字が
-//   はみ出して見えた）。OFF時はプレーンテキストのまま。
+// - 意匠（0.6.32是正）: 罫線なし、週末は輝度100/255まで落として
+//   実際に薄く見えるようにし（0.6.31の150は実機・プレビューで
+//   ほぼ同輝度に見えた）、今日はセルに合う角丸四角の輪郭で囲む
+//   （横長楕円は妙だという実機指摘。Dalbitの角丸四角が参考）。
+//   OFF時はプレーンテキストのまま（ウィジェットは透明タイルで
+//   画像を明示的に消す。backend/rich-widget.mjs参照）。
 // - PNGは無圧縮DEFLATE（stored blocks）。プラグインのタイルは
 //   1枚約18KB・4枚約72KB（月送り等のときだけ送信）、ウィジェット
 //   のタイルは1枚約10KB・base64で4枚約54KB（応答256KB以内）。
@@ -309,9 +312,10 @@ interface RichMetrics {
   rowHeight: number
   dayFontPx: number
   dayBaselineOffset: number
-  /** 今日の楕円囲みの半径。セル（列ピッチ×行高）内に収める。 */
-  todayEllipseRx: number
-  todayEllipseRy: number
+  /** 今日の角丸四角囲み。セル（列ピッチ×行高）内に収める。 */
+  todayBoxHalfWidth: number
+  todayBoxHalfHeight: number
+  todayBoxRadius: number
 }
 
 const PLUGIN_METRICS: RichMetrics = {
@@ -327,10 +331,11 @@ const PLUGIN_METRICS: RichMetrics = {
   rowHeight: 28,
   dayFontPx: 24,
   dayBaselineOffset: 21,
-  // セル46×28pxに対し楕円は40×22px（左右3px・上下3pxの余白）。
-  // 2桁数字（送り幅約27.5px）も輪郭の内側に収まる。
-  todayEllipseRx: 20,
-  todayEllipseRy: 11,
+  // セル46×28pxに対し角丸四角は42×24px・角半径6px（左右2px・
+  // 上下2pxの余白）。2桁数字（送り幅約27.5px）も内側に収まる。
+  todayBoxHalfWidth: 21,
+  todayBoxHalfHeight: 12,
+  todayBoxRadius: 6,
 }
 
 const WIDGET_METRICS: RichMetrics = {
@@ -338,43 +343,54 @@ const WIDGET_METRICS: RichMetrics = {
   height: RICH_WIDGET_CANVAS.height,
   columnPitch: RICH_WIDGET_CANVAS.columnPitch,
   monthFontPx: 20,
-  monthBaselineY: 21,
+  monthBaselineY: 20,
   // 英語曜日は最長Mon/Wedが約2.13emで、列ピッチ約28.6pxに
   // 収まるのは13pxまで。日本語1文字は15pxで収まる。
   weekdayFontPx: 13,
   weekdayFontPxJa: 15,
-  weekdayBaselineY: 42,
-  firstRowTop: 52,
-  rowHeight: 24,
-  dayFontPx: 19,
-  dayBaselineOffset: 18,
-  // セル約28.6×24pxに対し楕円は24×19px（左右約2.3px・
-  // 上下2.5pxの余白）。2桁数字（送り幅約21.7px）が収まる。
-  todayEllipseRx: 12,
-  todayEllipseRy: 9.5,
+  weekdayBaselineY: 39,
+  // 0.6.32: キャンバス200×200pxは画像上限4枚×100×100pxから
+  // これ以上広げられない（2×2配置の外接矩形が上限で、面積も
+  // 40,000px²が最大）ため、内側の余白を詰めて日付を19→20px、
+  // 行高24→25pxへ拡大した。6行で48+150=198pxに収まる。
+  firstRowTop: 48,
+  rowHeight: 25,
+  dayFontPx: 20,
+  dayBaselineOffset: 19,
+  // セル約28.6×25pxに対し角丸四角は26×22px・角半径5px
+  // （左右約1.3px・上下1.5pxの余白）。2桁数字（送り幅約22.9px）
+  // が内側に収まる。
+  todayBoxHalfWidth: 13,
+  todayBoxHalfHeight: 11,
+  todayBoxRadius: 5,
 }
 
-/** 今日の楕円の輪郭（線幅約2px、アンチエイリアス付き）。 */
-function drawTodayEllipse(
+/** 週末の輝度（0-255）。150では実機でほぼ同輝度に見えたため100。 */
+export const RICH_WEEKEND_INTENSITY = 100
+
+/** 今日の角丸四角の輪郭（線幅約2px、アンチエイリアス付き）。 */
+function drawTodayRoundedRect(
   fb: Uint8Array,
   width: number,
   height: number,
   centerX: number,
   centerY: number,
-  radiusX: number,
-  radiusY: number
+  halfWidth: number,
+  halfHeight: number,
+  radius: number
 ): void {
-  const startX = Math.max(0, Math.floor(centerX - radiusX - 2))
-  const endX = Math.min(width - 1, Math.ceil(centerX + radiusX + 2))
-  const startY = Math.max(0, Math.floor(centerY - radiusY - 2))
-  const endY = Math.min(height - 1, Math.ceil(centerY + radiusY + 2))
+  const startX = Math.max(0, Math.floor(centerX - halfWidth - 2))
+  const endX = Math.min(width - 1, Math.ceil(centerX + halfWidth + 2))
+  const startY = Math.max(0, Math.floor(centerY - halfHeight - 2))
+  const endY = Math.min(height - 1, Math.ceil(centerY + halfHeight + 2))
   for (let y = startY; y <= endY; y++) {
     for (let x = startX; x <= endX; x++) {
-      const dx = (x + 0.5 - centerX) / radiusX
-      const dy = (y + 0.5 - centerY) / radiusY
-      const d = Math.sqrt(dx * dx + dy * dy)
-      // 楕円曲線からの距離の近似（縦方向換算）で被覆率を決める。
-      const dist = Math.abs(d - 1) * radiusY
+      // 角丸四角の符号付き距離（輪郭からの距離の絶対値で被覆率）。
+      const qx = Math.abs(x + 0.5 - centerX) - (halfWidth - radius)
+      const qy = Math.abs(y + 0.5 - centerY) - (halfHeight - radius)
+      const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0))
+      const inside = Math.min(Math.max(qx, qy), 0)
+      const dist = Math.abs(outside + inside - radius)
       const coverage = Math.max(0, Math.min(1, 1.25 - dist))
       if (coverage <= 0) continue
       const index = y * width + x
@@ -411,7 +427,7 @@ function renderRichFramebuffer(
       input.language === 'ja'
         ? metrics.weekdayFontPxJa
         : metrics.weekdayFontPx,
-      weekend ? 150 : 255
+      weekend ? RICH_WEEKEND_INTENSITY : 255
     )
   }
 
@@ -432,18 +448,19 @@ function renderRichFramebuffer(
     const baselineY = rowTop + metrics.dayBaselineOffset
     const isToday = isCurrentMonth && day === input.today.day
     if (isToday) {
-      // Ellipse outline inside the cell, digit stays bright
-      // (the 0.6.30 filled disc clipped two-digit days).
-      drawTodayEllipse(
+      // Rounded-rectangle outline inside the cell, digit stays
+      // bright (0.6.32; the wide ellipse looked odd on device).
+      drawTodayRoundedRect(
         fb, width, height,
         centerX, rowTop + metrics.rowHeight / 2,
-        metrics.todayEllipseRx, metrics.todayEllipseRy
+        metrics.todayBoxHalfWidth, metrics.todayBoxHalfHeight,
+        metrics.todayBoxRadius
       )
     }
     drawAtlasTextLine(
       fb, width, height, String(day), centerX, baselineY,
       metrics.dayFontPx,
-      isToday || !weekend ? 255 : 150
+      isToday || !weekend ? 255 : RICH_WEEKEND_INTENSITY
     )
   }
   return fb
@@ -452,7 +469,7 @@ function renderRichFramebuffer(
 /**
  * Render the plugin month grid (month line, weekday row, six week
  * rows) into the 322x224 framebuffer. Weekend columns are dimmer and
- * today is circled by an ellipse outline inside its cell. Row count
+ * today is boxed by a rounded-rectangle outline inside its cell. Row count
  * is always six so the layout never shifts between months.
  */
 export function renderRichCalendarFramebuffer(

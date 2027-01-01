@@ -10,7 +10,8 @@
 //
 // 描画は src/rich-calendar.ts のウィジェット描画と同一でなければ
 // ならない（同じアトラス backend/rich-font-atlas-data.mjs、同じ
-// 配置・意匠: 罫線なし、週末減光、今日はセル内の楕円囲み）。
+// 配置・意匠: 罫線なし、週末は輝度100/255、今日はセル内の
+// 角丸四角囲み。0.6.32）。
 // テストでPNGバイト一致を固定する。生成はウィジェットの60秒
 // 間隔の取得時だけで、毎秒生成にはならない。
 // PNGは無圧縮DEFLATE（stored blocks）で、100×100タイル1枚
@@ -33,16 +34,17 @@ const WIDGET_METRICS = {
   height: 200,
   columnPitch: 200 / 7,
   monthFontPx: 20,
-  monthBaselineY: 21,
+  monthBaselineY: 20,
   weekdayFontPx: 13,
   weekdayFontPxJa: 15,
-  weekdayBaselineY: 42,
-  firstRowTop: 52,
-  rowHeight: 24,
-  dayFontPx: 19,
-  dayBaselineOffset: 18,
-  todayEllipseRx: 12,
-  todayEllipseRy: 9.5,
+  weekdayBaselineY: 39,
+  firstRowTop: 48,
+  rowHeight: 25,
+  dayFontPx: 20,
+  dayBaselineOffset: 19,
+  todayBoxHalfWidth: 13,
+  todayBoxHalfHeight: 11,
+  todayBoxRadius: 5,
 }
 
 const decodedCache = new Map()
@@ -228,18 +230,24 @@ function bytesToBase64(bytes) {
   return btoa(binary)
 }
 
-/** 今日の楕円の輪郭（線幅約2px、アンチエイリアス付き）。 */
-function drawTodayEllipse(fb, width, height, centerX, centerY, radiusX, radiusY) {
-  const startX = Math.max(0, Math.floor(centerX - radiusX - 2))
-  const endX = Math.min(width - 1, Math.ceil(centerX + radiusX + 2))
-  const startY = Math.max(0, Math.floor(centerY - radiusY - 2))
-  const endY = Math.min(height - 1, Math.ceil(centerY + radiusY + 2))
+/** 週末の輝度（0-255）。src/rich-calendar.ts と一致させること。 */
+export const RICH_WEEKEND_INTENSITY = 100
+
+/** 今日の角丸四角の輪郭（線幅約2px、アンチエイリアス付き）。 */
+function drawTodayRoundedRect(
+  fb, width, height, centerX, centerY, halfWidth, halfHeight, radius
+) {
+  const startX = Math.max(0, Math.floor(centerX - halfWidth - 2))
+  const endX = Math.min(width - 1, Math.ceil(centerX + halfWidth + 2))
+  const startY = Math.max(0, Math.floor(centerY - halfHeight - 2))
+  const endY = Math.min(height - 1, Math.ceil(centerY + halfHeight + 2))
   for (let y = startY; y <= endY; y++) {
     for (let x = startX; x <= endX; x++) {
-      const dx = (x + 0.5 - centerX) / radiusX
-      const dy = (y + 0.5 - centerY) / radiusY
-      const d = Math.sqrt(dx * dx + dy * dy)
-      const dist = Math.abs(d - 1) * radiusY
+      const qx = Math.abs(x + 0.5 - centerX) - (halfWidth - radius)
+      const qy = Math.abs(y + 0.5 - centerY) - (halfHeight - radius)
+      const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0))
+      const inside = Math.min(Math.max(qx, qy), 0)
+      const dist = Math.abs(outside + inside - radius)
       const coverage = Math.max(0, Math.min(1, 1.25 - dist))
       if (coverage <= 0) continue
       const index = y * width + x
@@ -247,6 +255,83 @@ function drawTodayEllipse(fb, width, height, centerX, centerY, radiusX, radiusY)
       if (value > fb[index]) fb[index] = value
     }
   }
+}
+
+/**
+ * Fully transparent 100x100 PNG tile (palette + tRNS, alpha 0).
+ *
+ * 0.6.32 fix: rich OFF used to return empty strings for rich0-rich3,
+ * relying on the documented "missing/invalid image clears the
+ * previous image" behaviour. On device the image area instead stayed
+ * as an opaque cover over the middle text columns (the defaultData
+ * rich sample / previous rich tiles were never cleared, and their
+ * black background covers the plain text underneath). Returning an
+ * explicit transparent image replaces whatever was there, so
+ * ON -> OFF and OFF-from-start both show the plain text. Palette
+ * encoding keeps the tile the same ~10KB as a grayscale tile
+ * (stored DEFLATE), so the OFF response stays well under 256KB.
+ */
+export function encodeTransparentPng(width, height) {
+  const raw = new Uint8Array(height * (width + 1)) // filter 0 + index 0
+  const blocks = []
+  for (let offset = 0; offset < raw.length; offset += 65535) {
+    const chunk = raw.subarray(offset, Math.min(raw.length, offset + 65535))
+    const block = new Uint8Array(5 + chunk.length)
+    block[0] = offset + chunk.length >= raw.length ? 1 : 0
+    block[1] = chunk.length & 0xff
+    block[2] = (chunk.length >>> 8) & 0xff
+    const complement = 0xffff ^ chunk.length
+    block[3] = complement & 0xff
+    block[4] = (complement >>> 8) & 0xff
+    block.set(chunk, 5)
+    blocks.push(block)
+  }
+  const idat = new Uint8Array(
+    2 + blocks.reduce((sum, block) => sum + block.length, 0) + 4
+  )
+  idat[0] = 0x78
+  idat[1] = 0x01
+  let cursor = 2
+  for (const block of blocks) {
+    idat.set(block, cursor)
+    cursor += block.length
+  }
+  new DataView(idat.buffer).setUint32(cursor, adler32(raw))
+  const ihdr = new Uint8Array(13)
+  const ihdrView = new DataView(ihdr.buffer)
+  ihdrView.setUint32(0, width)
+  ihdrView.setUint32(4, height)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 3 // color type: palette
+  const signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const chunks = [
+    signature,
+    pngChunk('IHDR', ihdr),
+    pngChunk('PLTE', new Uint8Array([0, 0, 0])),
+    pngChunk('tRNS', new Uint8Array([0])), // palette index 0: alpha 0
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', new Uint8Array()),
+  ]
+  const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
+  cursor = 0
+  for (const chunk of chunks) {
+    out.set(chunk, cursor)
+    cursor += chunk.length
+  }
+  return out
+}
+
+let transparentTilesCache = null
+
+/** Four transparent base64 PNG tiles that clear rich0-rich3 (rich OFF). */
+export function renderTransparentWidgetTilesBase64() {
+  if (!transparentTilesCache) {
+    const tile = bytesToBase64(
+      encodeTransparentPng(RICH_WIDGET_CANVAS.tileWidth, RICH_WIDGET_CANVAS.tileHeight)
+    )
+    transparentTilesCache = [tile, tile, tile, tile]
+  }
+  return transparentTilesCache
 }
 
 /**
@@ -278,7 +363,7 @@ export function renderRichWidgetFramebuffer(input) {
       input.language === 'ja'
         ? metrics.weekdayFontPxJa
         : metrics.weekdayFontPx,
-      weekend ? 150 : 255
+      weekend ? RICH_WEEKEND_INTENSITY : 255
     )
   }
 
@@ -299,16 +384,17 @@ export function renderRichWidgetFramebuffer(input) {
     const baselineY = rowTop + metrics.dayBaselineOffset
     const isToday = isCurrentMonth && day === input.today.day
     if (isToday) {
-      drawTodayEllipse(
+      drawTodayRoundedRect(
         fb, width, height,
         centerX, rowTop + metrics.rowHeight / 2,
-        metrics.todayEllipseRx, metrics.todayEllipseRy
+        metrics.todayBoxHalfWidth, metrics.todayBoxHalfHeight,
+        metrics.todayBoxRadius
       )
     }
     drawAtlasTextLine(
       fb, width, height, String(day), centerX, baselineY,
       metrics.dayFontPx,
-      isToday || !weekend ? 255 : 150
+      isToday || !weekend ? 255 : RICH_WEEKEND_INTENSITY
     )
   }
   return fb

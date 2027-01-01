@@ -3,13 +3,17 @@
 // デプロイ: npx wrangler deploy（要 Cloudflare ログイン）
 // エンドポイント: GET /calendar / GET /calendar?year=2026&month=12
 // 表示設定はウィジェット config からクエリで渡る
-// （?api=3&appVersion=0.6.31&language=en|ja&weekStart=0|1|6&rich=0|1&timeZone=IANA名、
+// （?api=3&appVersion=0.6.32&language=en|ja&weekStart=0|1|6&rich=0|1&timeZone=IANA名、
 // 未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 // 時刻はその現地時間で生成する、0.6.26）。
 
-// ウィジェット用リッチ画像の生成（api=3・rich=1のときだけ使う）。
+// ウィジェット用リッチ画像の生成（api=3のとき使う。rich=0では
+// 透明タイルで画像を消す、0.6.32）。
 // wrangler deploy がこのimportも含めてバンドルする。
-import { renderRichWidgetTilesBase64 } from './rich-widget.mjs'
+import {
+  renderRichWidgetTilesBase64,
+  renderTransparentWidgetTilesBase64,
+} from './rich-widget.mjs'
 
 // タイムゾーン未指定時の既定値。スマホ側がシステム設定のタイムゾーン
 // （IANA名）をウィジェット config 経由で渡すようになったため（0.6.26）、
@@ -348,8 +352,9 @@ function parseDisplayOptions(searchParams) {
   // 応答フィールドも旧版とバイト単位で同じ。api=2（0.6.30）は
   // 言語設定の表現のみで、画像フィールド自体を返さない。api=3
   // （0.6.31）は rich=1 宣言時のみウィジェット用リッチ画像
-  // （rich0〜rich3）を返し、rich未指定・0では画像値を空にして
-  // 前回画像を消させる。将来の未知のapi値（4以上）は、宣言した
+  // （rich0〜rich3）を返し、rich未指定・0では透明タイルを返して
+  // 前回画像を明示的に消す（0.6.32。空文字では実機で画像領域が
+  // 不透明な覆いのまま残り真ん中のテキストが見えなかった）。将来の未知のapi値（4以上）は、宣言した
   // クライアントが新しい契約を理解する前提で、既知の最新
   // （api=3）として扱う。appVersionは診断用の併送で、ロジック
   // 切替には使わない（版上げのたびに分岐を増やさないため）。
@@ -441,10 +446,12 @@ function generateCalendar(year, month, options) {
   // 返さず、旧応答とバイト単位で同じにする。
   if (displayOptions.api < 3) return plain
   if (!displayOptions.rich) {
-    // リッチOFF: プレーン表示のまま、画像値は空にして前回画像を
-    // 消させる（公式ドキュメント: 欠落・不正な画像値は前回画像を
-    // 消す）。静的レイアウトの画像コンテナは空のままになる。
-    return { ...plain, rich0: '', rich1: '', rich2: '', rich3: '' }
+    // リッチOFF: プレーン表示のまま、透明PNGタイルで前回画像
+    // （defaultDataのサンプル含む）を明示的に置き換えて消す。
+    // 0.6.31の空文字方式は実機で画像領域が覆いかぶさったまま
+    // 残り、真ん中の列のテキストが見えなかった（0.6.32是正）。
+    const clear = renderTransparentWidgetTilesBase64()
+    return { ...plain, rich0: clear[0], rich1: clear[1], rich2: clear[2], rich3: clear[3] }
   }
   // リッチON（api=3・rich=1）: カレンダー本体は200×200px画像
   // タイル4枚（カード／全画面で同一bindingを共有）。テキストは

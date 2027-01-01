@@ -19,7 +19,8 @@
 // - リッチ表示（既定OFF）の切替もここに置く。対象はプラグインと
 //   ウィジェット（カード／タップ時全画面）のカレンダーで、
 //   ヘッダーのみ表示はプレーンテキストのままであることを注記する。
-//   プレビューもリッチ意匠（週末減光・今日の楕円囲み）に追随する。
+//   プレビューもリッチ意匠（週末減光・今日の角丸四角囲み）に追随する。
+//   切替はヘッダー位置より上に置く（0.6.32、実機指摘）。
 // - 設定変更は上部のカレンダープレビューへ即時反映する。main.ts の
 //   ハンドラが updateSettings を呼び、applySettings がプレビューを
 //   作り直す（0.6.24。以前はスマホ側で変えてもプレビューが古い
@@ -113,7 +114,7 @@ function renderCalendarPreview(
   const offset = (firstDay - settings.weekStart + 7) % 7
   const daysInMonth = new Date(year, month, 0).getDate()
   // リッチ表示中はプレビューもリッチ意匠に寄せる（週末減光・
-  // 今日の楕円囲み・罫線なし、phone.css の .rich）。
+  // 今日の角丸四角囲み・罫線なし、phone.css の .rich）。
   parts.grid.className = settings.richCalendar
     ? 'phone-calendar rich'
     : 'phone-calendar'
@@ -196,6 +197,37 @@ export function initPhoneUi(
   displaySection.append(el('h2', undefined, 'Display Settings / 表示設定'))
   const displayCard = el('div', 'phone-card')
 
+  const richRow = el('div', 'phone-toggle-row')
+  const richText = el(
+    'div',
+    'phone-toggle-text',
+    'Rich Calendar (Prototype) / リッチ表示（試作）'
+  )
+  richText.append(
+    el(
+      'small',
+      undefined,
+      'Draws the plugin and widget calendars as images with a boxed ' +
+        'today and dimmed weekends. The header-only view stays plain ' +
+        'text. / プラグインとウィジェットのカレンダーを画像で描き、' +
+        '今日を角丸四角で囲んで週末を暗くします。ヘッダーのみ表示は' +
+        'プレーンテキストのままです。'
+    )
+  )
+  const richToggle = el('label', 'phone-toggle')
+  const richInput = el('input')
+  richInput.type = 'checkbox'
+  richInput.disabled = true
+  richInput.setAttribute('aria-label', 'Rich Calendar')
+  richInput.addEventListener('change', () => {
+    handlers.onRichCalendarChange(richInput.checked)
+  })
+  richToggle.append(richInput, el('span', 'phone-toggle-track'))
+  richRow.append(richText, richToggle)
+  displayCard.append(richRow)
+
+  displayCard.append(el('div', 'phone-divider'))
+
   const positionLabel = el(
     'label',
     'phone-field-label',
@@ -225,37 +257,6 @@ export function initPhoneUi(
   positionNote.style.margin = '12px 0 0'
 
   displayCard.append(positionLabel, positionSelect, positionNote)
-
-  displayCard.append(el('div', 'phone-divider'))
-
-  const richRow = el('div', 'phone-toggle-row')
-  const richText = el(
-    'div',
-    'phone-toggle-text',
-    'Rich Calendar (Prototype) / リッチ表示（試作）'
-  )
-  richText.append(
-    el(
-      'small',
-      undefined,
-      'Draws the plugin and widget calendars as images with a circled ' +
-        'today and dimmed weekends. The header-only view stays plain ' +
-        'text. / プラグインとウィジェットのカレンダーを画像で描き、' +
-        '今日を円で囲んで週末を少し暗くします。ヘッダーのみ表示は' +
-        'プレーンテキストのままです。'
-    )
-  )
-  const richToggle = el('label', 'phone-toggle')
-  const richInput = el('input')
-  richInput.type = 'checkbox'
-  richInput.disabled = true
-  richInput.setAttribute('aria-label', 'Rich Calendar')
-  richInput.addEventListener('change', () => {
-    handlers.onRichCalendarChange(richInput.checked)
-  })
-  richToggle.append(richInput, el('span', 'phone-toggle-track'))
-  richRow.append(richText, richToggle)
-  displayCard.append(richRow)
 
   displayCard.append(el('div', 'phone-divider'))
 

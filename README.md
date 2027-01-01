@@ -11,7 +11,7 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.31` (Beta)
+- Current version: `0.6.32` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
@@ -27,6 +27,16 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.32: device-feedback fixes. Rich off now returns transparent
+  PNG tiles instead of empty image values (empty values left an
+  opaque cover over the middle text columns on device), and the
+  manifest `defaultData` is the plain sample with transparent tiles
+  instead of the rich sample. Today is boxed in a rounded rectangle
+  instead of a wide ellipse, weekends dim to intensity 100/255
+  (150 looked the same brightness on device), widget day digits grow
+  19→20px inside the same 200×200px canvas (the 4×100×100px image
+  limit caps the canvas there), and the Rich Calendar toggle moved
+  above Header Position on the phone screen.
 - 0.6.31: rich calendar now also covers the widget card and expanded
   view (backend-generated 200×200px image, same toggle, default off),
   with the device-feedback design fixes: no rules, a thinner font
@@ -150,13 +160,13 @@ for runtimes without Japanese calendar support.
 
 Rich Calendar (default off, phone setting and glasses menu) draws the
 calendar body — month line, weekday row, and the six week rows — as an
-image: today circled by an ellipse outline inside its cell instead of
+image: today boxed by a rounded-rectangle outline inside its cell instead of
 `[28]` brackets, dimmed weekend columns, and no rules. It covers the
 plugin and, since 0.6.31, the widget card and expanded view. The
 header clock stays plain text (per second in the plugin, to the minute
 in the expanded view), and the header-only view stays plain text so its
 position cycle is unchanged. The phone preview follows the same design
-(dimmed weekends, ellipse today) while rich is on.
+(dimmed weekends, boxed today) while rich is on.
 
 Measured limits behind the design (pinned in `tests/calwatch.test.mjs`):
 
@@ -171,20 +181,31 @@ Measured limits behind the design (pinned in `tests/calwatch.test.mjs`):
 - Widget: image containers are at most 100×100px × 4 per view, reaching
   only 200×200px — short of the 322×224px grid — so the widget draws a
   dedicated 200×200px canvas (column pitch about 28.6px; day digits at
-  19px stay close to the plain 20px system font). The layout declares
+  20px match the plain 20px system font). 200×200px is the ceiling:
+  four 100×100px containers in a 2×2 arrangement bound any canvas to
+  at most 200px per side and 40,000px² in area, and card/expanded
+  share the same tiles through one binding, so the expanded view
+  cannot grow separately. The card places the canvas at x=76
+  (centered in 352px), the expanded view at x=188 (centered in
+  576px), both y=44 (centered in 288px). The layout declares
   the plain 8 text containers plus 4 image containers (`rich0`–`rich3`,
   12 total) in each view; card and expanded share the same container
   names and binding, so the response carries one set of four tiles.
   Rich on: the backend generates the tiles (base64 PNG) and empties the
   calendar text, keeping only the expanded date line. Rich off: plain
-  text as before, with empty image values, which the Even app treats
-  as clearing the previous image (official widget documentation).
-  Generation happens on the widget's 60-second fetch, never per
-  second. Measured response sizes: about 1.2KB plain, 54,605 bytes
-  rich (four 10,168-byte tiles, 54,240 base64 characters), both far
-  below the 256KB widget limit. `defaultData` in the manifest is a
-  rich sample (December 2026, today the 28th) so the store preview
-  shows the rich design; live data replaces it on the first fetch.
+  text as before, with fully transparent PNG tiles (palette + tRNS)
+  that explicitly replace and clear any previous image. Empty image
+  values were tried in 0.6.31, but on device the image area stayed as
+  an opaque cover over the middle text columns, so 0.6.32 sends real
+  transparent tiles instead; the image containers also sit below
+  every text container in zOrder. Generation happens on the widget's
+  60-second fetch, never per second. Measured response sizes: 55,531 bytes
+  plain-with-transparent-tiles, 54,605 bytes rich (four
+  10,168-byte tiles, 54,240 base64 characters), both far below the
+  256KB widget limit. `defaultData` in the manifest is the plain
+  sample (December 2026, today the 28th in brackets) with transparent
+  tiles, matching the default-off experience; live data replaces it
+  on the first fetch.
 - Glyphs come from a pre-rendered atlas generated from OFL fonts (Noto
   Sans Regular and Noto Sans CJK JP Regular; see `licenses/` and
   `scripts/generate-rich-font-atlas.py`), following the Next Ride atlas
@@ -278,7 +299,7 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=3&appVersion=0.6.31&language=en|ja&weekStart=0|1|6&rich=0|1
+    ?api=3&appVersion=0.6.32&language=en|ja&weekStart=0|1|6&rich=0|1
     &timeZone=America/New_York
 ```
 
@@ -286,11 +307,12 @@ GET https://calwatch-backend.syamcspublic.workers.dev/calendar
   `headerExpanded` / `ecol0`–`ecol6` for the expanded view. Column strings
   are identical between the two; the expanded header adds the date and time.
   `api=3` responses also carry `rich0`–`rich3` (base64 PNG tiles when
-  rich is on, empty strings when off).
+  rich is on, transparent PNG tiles that clear the image when off).
 - `?year=2026&month=12` is also accepted for manual checks. Missing or
   invalid values fall back to the defaults (English, Sunday start,
   `Asia/Tokyo`). The `timeZone` value is validated with `Intl` before
-  use. The response is about 1.2KB plain and 54,605 bytes rich, far
+  use. The response is 55,531 bytes plain-with-transparent-tiles and
+  54,605 bytes rich, far
   below the 256KB widget limit.
 - Version negotiation (0.6.30, `api=3` in 0.6.31): the widget declares
   `api`, the compatibility contract for the display logic, plus
@@ -385,7 +407,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.31 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.32 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:
@@ -451,7 +473,7 @@ it needs no version bump, pack, upload, or promotion.
 | Widget refresh interval | Minimum 60 seconds (this app uses 60) |
 | Text containers | At most 8 per view (widget views declare 8 text + 4 image; rich plugin uses 2 text + 4 image) |
 | Image containers | At most 4 per view; plugin max 288×144px each, widget max 100×100px each |
-| Widget response | At most 256KB (this app: about 1.2KB plain, 54,605 bytes rich) |
+| Widget response | At most 256KB (this app: 55,531 bytes plain, 54,605 bytes rich) |
 | Widget endpoint | HTTPS required for release packages |
 | Font | Fixed system font, size 20, line height 28px for text; rich prototype uses a pre-rendered glyph atlas |
 
