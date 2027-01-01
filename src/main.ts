@@ -65,6 +65,10 @@ import { initPhoneUi } from './phone-ui'
 import {
   DEFAULT_SETTINGS,
   SETTINGS_STORAGE_KEY,
+  APP_VERSION,
+  BACKEND_API_VERSION,
+  WIDGET_API_KEY,
+  WIDGET_APP_VERSION_KEY,
   WIDGET_LANGUAGE_KEY,
   WIDGET_TIME_ZONE_KEY,
   WIDGET_WEEK_START_KEY,
@@ -394,6 +398,8 @@ async function saveSettings(): Promise<void> {
     // config.source.localStorage → data.request.query で
     // バックエンドへ渡る）。設定画面を閉じるとEvenアプリが
     // 設定を読み直してウィジェットを再取得する（公式ドキュメント）。
+    await bridge.setLocalStorage(WIDGET_API_KEY, BACKEND_API_VERSION)
+    await bridge.setLocalStorage(WIDGET_APP_VERSION_KEY, APP_VERSION)
     await bridge.setLocalStorage(WIDGET_LANGUAGE_KEY, settings.language)
     await bridge.setLocalStorage(
       WIDGET_WEEK_START_KEY,

@@ -245,7 +245,8 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?language=en|ja&weekStart=0|1|6&timeZone=America/New_York
+    ?api=2&appVersion=0.6.30&language=en|ja&weekStart=0|1|6
+    &timeZone=America/New_York
 ```
 
 - The response contains `header` / `col0`–`col6` for the card and
@@ -253,17 +254,28 @@ GET https://calwatch-backend.syamcspublic.workers.dev/calendar
   are identical between the two; the expanded header adds the date and time.
 - `?year=2026&month=12` is also accepted for manual checks. Missing or
   invalid values fall back to the defaults (English, Sunday start,
-  `Asia/Tokyo`). A legacy `dateFormat` parameter from older widget
-  configs is still accepted for migration (`wareki` → Japanese, others →
-  English). The `timeZone` value is validated with `Intl` before use.
-  The response is about 1.1KB, far below the 256KB widget limit.
+  `Asia/Tokyo`). The `timeZone` value is validated with `Intl` before
+  use. The response is about 1.1KB, far below the 256KB widget limit.
+- Version negotiation (0.6.30): the widget declares `api=2`, the
+  compatibility contract for the display logic, plus `appVersion` for
+  diagnostics. The backend switches logic on `api` only, so a version
+  bump that does not change the contract needs no backend branch.
+  Requests without `api` (the published 0.6.29 widget, which sends the
+  legacy `dateFormat=ymd|mdy|wareki`) keep the exact 0.6.29
+  expressions, so deploying the backend ahead of the app release never
+  changes what existing users see. Unknown future `api` values clamp
+  to the newest known contract. Only a declared `api=2` request gets
+  the language-based expressions.
 - Settings reach the widget through the official config mechanism:
   `manifest.json` declares `config.source.localStorage` entries that the
   Even app passes as query parameters. The app mirrors the values into
+  `calwatch.widget.api` / `calwatch.widget.appVersion` /
   `calwatch.widget.language` / `calwatch.widget.weekStart` /
   `calwatch.widget.timeZone` for this purpose. The config entries are not
   `required`, so the widget still loads with defaults before the app has
-  ever been opened.
+  ever been opened; until the updated app has been opened once and
+  mirrored `api=2`, the widget keeps the legacy expressions, which is
+  the safe side of the negotiation.
 - The endpoint handles no personal data. Do not bundle secrets or API keys
   into the `.ehpk` package.
 

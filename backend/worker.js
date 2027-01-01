@@ -3,7 +3,7 @@
 // デプロイ: npx wrangler deploy（要 Cloudflare ログイン）
 // エンドポイント: GET /calendar / GET /calendar?year=2026&month=12
 // 表示設定はウィジェット config からクエリで渡る
-// （?language=en|ja&weekStart=0|1|6&timeZone=IANA名、
+// （?api=2&appVersion=0.6.30&language=en|ja&weekStart=0|1|6&timeZone=IANA名、
 // 未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 // 時刻はその現地時間で生成する、0.6.26）。
 
@@ -296,6 +296,26 @@ function formatWarekiMonth(year, month) {
   return `${era.name}${eraYear === 1 ? '元' : eraYear}年${month}月`
 }
 
+
+// 旧API（api未指定・1以下・不正値）向けの旧表現（公開版0.6.29と同一）。
+// バックエンドを先行デプロイしても、バージョンを宣言していない
+// 公開版ユーザーの表現が勝手に変わらないための互換ロジック。
+// ymd: 2026/12 / mdy: 12/2026 / wareki: 令和8年12月
+function formatLegacyMonthLine(year, month, dateFormat) {
+  if (dateFormat === 'mdy') return `${month}/${year}`
+  if (dateFormat === 'wareki') return formatWarekiMonth(year, month)
+  return `${year}/${month}`
+}
+
+function formatLegacyDateLine(parts, dateFormat) {
+  const datePart =
+    dateFormat === 'mdy'
+      ? `${parts.month}/${parts.day}/${parts.year}`
+      : `${parts.year}/${parts.month}/${parts.day}`
+  const weekday = dateFormat === 'wareki' ? WEEKDAY_JA[parts.dow] : WEEKDAY_EN[parts.dow]
+  return `${datePart}(${weekday})${parts.hour}:${pad2(parts.minute)}`
+}
+
 function weekdayLabel(dow, language) {
   return language === 'ja' ? WEEKDAY_JA[dow] : WEEKDAY_EN[dow]
 }
@@ -318,12 +338,25 @@ function parseTimeZone(value) {
 }
 
 function parseDisplayOptions(searchParams) {
+  // バージョン交渉（0.6.30）: 互換性契約としてのAPI版を宣言した
+  // リクエストだけ新ロジックにする。api未指定・1以下・不正値は
+  // 公開版0.6.29の旧ロジック（dateFormat基準）。将来の未知の
+  // api値（3以上）は、宣言したクライアントが新しい契約を理解する
+  // 前提で、既知の最新（api=2）として扱う。appVersionは診断用の
+  // 併送で、ロジック切替には使わない（版上げのたびに分岐を
+  // 増やさないため）。
+  const apiRaw = searchParams.get('api')
+  const api = apiRaw !== null && /^\d+$/.test(apiRaw) ? Number(apiRaw) : 1
+  const legacyDateFormatRaw = searchParams.get('dateFormat')
+  const legacyDateFormat = ['ymd', 'mdy', 'wareki'].includes(legacyDateFormatRaw)
+    ? legacyDateFormatRaw
+    : 'ymd'
   const language = searchParams.get('language')
-  // 旧ウィジェット設定（dateFormat）が残っている端末向けの移行判定。
-  // wareki → 日本語、それ以外 → English。新規の language が優先。
-  const legacyDateFormat = searchParams.get('dateFormat')
   const weekStart = Number(searchParams.get('weekStart'))
   return {
+    api: api >= 2 ? 2 : 1,
+    appVersion: searchParams.get('appVersion') || null,
+    dateFormat: legacyDateFormat,
     language:
       language === 'en' || language === 'ja'
         ? language
@@ -356,17 +389,28 @@ function getNowParts(timeZone) {
 }
 
 function generateCalendar(year, month, options) {
-  const displayOptions = options || { language: 'en', weekStart: 0 }
+  const displayOptions = options || { api: 1, dateFormat: 'ymd', language: 'en', weekStart: 0 }
   const today = getToday(displayOptions.timeZone)
   const now = getNowParts(displayOptions.timeZone)
   const todayDow = new Date(today.year, today.month - 1, today.day).getDay()
-  const columns = buildCardColumns(year, month, today, displayOptions)
-  const dateLine = formatDateLine(
-    { ...now, dow: todayDow },
-    displayOptions.language
-  )
+  // 旧APIでは曜日表記も旧基準（warekiのときだけ日本語）。
+  const columnOptions =
+    displayOptions.api >= 2
+      ? displayOptions
+      : {
+          ...displayOptions,
+          language: displayOptions.dateFormat === 'wareki' ? 'ja' : 'en',
+        }
+  const columns = buildCardColumns(year, month, today, columnOptions)
+  const dateLine =
+    displayOptions.api >= 2
+      ? formatDateLine({ ...now, dow: todayDow }, displayOptions.language)
+      : formatLegacyDateLine({ ...now, dow: todayDow }, displayOptions.dateFormat)
   const baseMonthLine = `${year}/${month}`
-  const monthLine = formatMonthLine(year, month, displayOptions.language)
+  const monthLine =
+    displayOptions.api >= 2
+      ? formatMonthLine(year, month, displayOptions.language)
+      : formatLegacyMonthLine(year, month, displayOptions.dateFormat)
   // 左から4列目（ecol3）は先頭行に年月、2行目以降にその列の曜日・日付。
   const ecol3 = [
     monthLineInWideColumn(monthLine, baseMonthLine),

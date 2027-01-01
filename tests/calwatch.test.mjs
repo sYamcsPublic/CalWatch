@@ -185,29 +185,57 @@ async function fetchCalendar(query) {
   return { data: JSON.parse(text), bytes: new TextEncoder().encode(text).length }
 }
 
-test('widget backend follows language, legacy dateFormat still migrates', async () => {
-  const en = await fetchCalendar('year=2026&month=12&language=en&timeZone=Asia/Tokyo')
+test('backend version negotiation: undeclared requests keep 0.6.29 expressions', async () => {
+  // No api declaration (public 0.6.29 widget): legacy dateFormat logic,
+  // byte-for-byte the old expressions including centering padding.
+  const ymd = await fetchCalendar('year=2026&month=12&dateFormat=ymd&timeZone=Asia/Tokyo')
+  assert.equal(ymd.data.header, '                         2026/12')
+  assert.match(ymd.data.headerExpanded.trim(), /^\d{4}\/\d+\/\d+\((Sun|Mon|Tue|Wed|Thu|Fri|Sat)\)\d+:\d{2}$/)
+  assert.ok(ymd.data.col0.startsWith(' Sun'))
+  const mdy = await fetchCalendar('year=2026&month=12&dateFormat=mdy&timeZone=Asia/Tokyo')
+  assert.equal(mdy.data.header.trim(), '12/2026')
+  assert.match(mdy.data.headerExpanded.trim(), /^\d+\/\d+\/\d{4}\((Sun|Mon|Tue|Wed|Thu|Fri|Sat)\)\d+:\d{2}$/)
+  const wareki = await fetchCalendar('year=2026&month=12&dateFormat=wareki&timeZone=Asia/Tokyo')
+  assert.equal(wareki.data.header.trim(), '令和8年12月')
+  assert.match(wareki.data.headerExpanded.trim(), /^\d{4}\/\d+\/\d+\([日月火水木金土]\)\d+:\d{2}$/)
+  assert.ok(wareki.data.col0.startsWith('   日'))
+  // No parameters at all, api=1, and invalid api all stay legacy.
+  for (const query of [
+    'year=2026&month=12&timeZone=Asia/Tokyo',
+    'year=2026&month=12&api=1&dateFormat=mdy&timeZone=Asia/Tokyo',
+    'year=2026&month=12&api=abc&dateFormat=mdy&timeZone=Asia/Tokyo',
+    'year=2026&month=12&api=0&dateFormat=mdy&timeZone=Asia/Tokyo',
+  ]) {
+    const { data } = await fetchCalendar(query)
+    assert.match(data.header.trim(), /^(2026\/12|12\/2026)$/, query)
+  }
+  // Even if a stray language parameter arrives without api, the old
+  // expression wins: nothing changes without a declaration.
+  const stray = await fetchCalendar('year=2026&month=12&language=en&dateFormat=ymd&timeZone=Asia/Tokyo')
+  assert.equal(stray.data.header.trim(), '2026/12')
+})
+
+test('backend version negotiation: api=2 declares the new expressions', async () => {
+  const en = await fetchCalendar('year=2026&month=12&api=2&appVersion=0.6.30&language=en&timeZone=Asia/Tokyo')
   assert.equal(en.data.header.trim(), 'Dec 2026')
   assert.match(en.data.headerExpanded.trim(), /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d+ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}$/)
   assert.ok(en.data.col0.startsWith(' Sun'))
-  const ja = await fetchCalendar('year=2026&month=12&language=ja&timeZone=Asia/Tokyo')
+  const ja = await fetchCalendar('year=2026&month=12&api=2&appVersion=0.6.30&language=ja&timeZone=Asia/Tokyo')
   assert.equal(ja.data.header.trim(), '令和8年12月')
   assert.match(ja.data.headerExpanded.trim(), /^\d{4}\/\d+\/\d+\([日月火水木金土]\)\d+:\d{2}$/)
   assert.ok(ja.data.col0.startsWith('   日'))
-  // Legacy widget config from before 0.6.30.
-  const legacy = await fetchCalendar('year=2026&month=12&dateFormat=wareki&timeZone=Asia/Tokyo')
-  assert.equal(legacy.data.header.trim(), '令和8年12月')
-  const legacyEn = await fetchCalendar('year=2026&month=12&dateFormat=mdy&timeZone=Asia/Tokyo')
-  assert.equal(legacyEn.data.header.trim(), 'Dec 2026')
-  // Invalid values fall back to English defaults, never error.
-  const invalid = await fetchCalendar('language=fr&weekStart=9&timeZone=Nope')
+  // Unknown future api values clamp to the newest known contract.
+  const future = await fetchCalendar('year=2026&month=12&api=99&language=en&timeZone=Asia/Tokyo')
+  assert.equal(future.data.header.trim(), 'Dec 2026')
+  // Invalid values fall back safely, never error.
+  const invalid = await fetchCalendar('api=2&language=fr&weekStart=9&timeZone=Nope')
   assert.match(invalid.data.header.trim(), /^[A-Z][a-z]{2} \d{4}$/)
 })
 
 test('widget response stays far below the 256KB limit', async () => {
   for (const language of ['en', 'ja']) {
     const { bytes } = await fetchCalendar(
-      `year=2026&month=12&language=${language}&weekStart=6&timeZone=America/New_York`
+      `year=2026&month=12&api=2&language=${language}&weekStart=6&timeZone=America/New_York`
     )
     // Measured 0.6.30: about 1.1KB. Pin the official limit, not the size.
     assert.ok(bytes < 256 * 1024, `${language} response ${bytes} bytes`)
@@ -227,7 +255,7 @@ test('local backend server returns the same language data', async () => {
     for (let attempt = 0; attempt < 50 && !data; attempt++) {
       try {
         const response = await fetch(
-          `http://127.0.0.1:${port}/calendar?year=2027&month=4&language=ja&timeZone=Asia/Tokyo`
+          `http://127.0.0.1:${port}/calendar?year=2027&month=4&api=2&language=ja&timeZone=Asia/Tokyo`
         )
         data = await response.json()
       } catch {
@@ -329,6 +357,20 @@ test('widget manifest and layout: language config, plain containers', () => {
     'calwatch.widget.language'
   )
   assert.equal(manifest.data.request.query.language.from, 'config.language')
+  // Version negotiation rides the same proven config route.
+  assert.equal(manifest.data.request.query.api.from, 'config.api')
+  assert.equal(manifest.data.request.query.appVersion.from, 'config.appVersion')
+  assert.deepEqual(manifest.config.api.enum, ['2'])
+  assert.equal(manifest.config.api.source.localStorage, 'calwatch.widget.api')
+  assert.equal(
+    manifest.config.appVersion.source.localStorage,
+    'calwatch.widget.appVersion'
+  )
+  assert.equal(manifest.defaultData.config.api, '2')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.30')
+  const main = readText('../src/main.ts')
+  assert.ok(main.includes('WIDGET_API_KEY, BACKEND_API_VERSION'))
+  assert.ok(main.includes('WIDGET_APP_VERSION_KEY, APP_VERSION'))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
   // defaultData matches the English expression.

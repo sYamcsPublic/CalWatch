@@ -70,6 +70,19 @@ export const SETTINGS_STORAGE_KEY = 'calwatch.settings.v1'
 export const WIDGET_LANGUAGE_KEY = 'calwatch.widget.language'
 export const WIDGET_WEEK_START_KEY = 'calwatch.widget.weekStart'
 export const WIDGET_TIME_ZONE_KEY = 'calwatch.widget.timeZone'
+export const WIDGET_API_KEY = 'calwatch.widget.api'
+export const WIDGET_APP_VERSION_KEY = 'calwatch.widget.appVersion'
+
+/**
+ * バックエンドとの互換性契約としてのAPI版（0.6.30で導入）。
+ * アプリ版そのものではなく、表示ロジックの契約が変わるときだけ
+ * 上げる。バックエンドは api を宣言したリクエストだけ新ロジックに
+ * し、未宣言（公開版0.6.29以前）は旧表現のまま返すため、
+ * バックエンドを先行デプロイしても既存ユーザーの表示は変わらない。
+ */
+export const BACKEND_API_VERSION = '2'
+/** 診断用の併送。バックエンドのロジック切替には使わない。 */
+export const APP_VERSION = '0.6.30'
 
 /**
  * スマホのシステム設定のタイムゾーン（IANA名、例: Asia/Tokyo、

@@ -56,6 +56,12 @@
       "method": "GET",
       "url": "https://calwatch-backend.syamcspublic.workers.dev/calendar",
       "query": {
+        "api": {
+          "from": "config.api"
+        },
+        "appVersion": {
+          "from": "config.appVersion"
+        },
         "language": {
           "from": "config.language"
         },
@@ -109,6 +115,8 @@
       "ecol6": "  Sat\n　5\n   12\n   19\n   26\n \n "
     },
     "config": {
+      "api": "2",
+      "appVersion": "0.6.30",
       "language": "en",
       "weekStart": "0",
       "timeZone": "Asia/Tokyo"
@@ -117,6 +125,26 @@
   "layout": "layout.json",
   "icon": "icon.png",
   "config": {
+    "api": {
+      "type": "string",
+      "source": {
+        "localStorage": "calwatch.widget.api"
+      },
+      "required": false,
+      "enum": [
+        "2"
+      ]
+    },
+    "appVersion": {
+      "type": "string",
+      "source": {
+        "localStorage": "calwatch.widget.appVersion"
+      },
+      "required": false,
+      "enum": [
+        "0.6.30"
+      ]
+    },
     "language": {
       "type": "string",
       "source": {
