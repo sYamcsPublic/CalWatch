@@ -558,13 +558,38 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
         expectedImageX[view] + (index % 2) * 100
       )
       assert.equal(image.yPosition, 44 + Math.floor(index / 2) * 100)
-      // Below the text containers (z 2-9) so plain text wins if an
-      // image value ever lingers.
-      assert.ok(image.zOrderIndex < 2)
+      // Below every text container so plain text wins if an image
+      // value ever lingers.
+      assert.ok(
+        image.zOrderIndex <
+          Math.min(...layout[view].textObject.map((t) => t.zOrderIndex))
+      )
     }
     const ids = [...layout[view].textObject, ...layout[view].imageObject]
       .map((object) => object.containerID)
     assert.equal(new Set(ids).size, 12)
+    // zOrderIndex must be unique per page: evenhub upload rejects
+    // duplicates ("duplicate zOrderIndex 1 across containers on the
+    // same page", 0.6.31 first upload attempt).
+    const zOrders = [...layout[view].textObject, ...layout[view].imageObject]
+      .map((object) => object.zOrderIndex)
+    assert.equal(new Set(zOrders).size, 12)
+    // Header stays on top; in expanded view the wide month column
+    // stays below the other columns.
+    const header = layout[view].textObject.find((t) =>
+      t.containerName.startsWith('header')
+    )
+    assert.equal(header.zOrderIndex, Math.max(...zOrders))
+    if (view === 'expanded') {
+      const month = layout[view].textObject.find(
+        (t) => t.containerName === 'ecol3'
+      )
+      for (const column of layout[view].textObject) {
+        if (column !== header && column !== month) {
+          assert.ok(month.zOrderIndex < column.zOrderIndex)
+        }
+      }
+    }
   }
   // Phone preview follows the rich design (weekend dimming, ellipse).
   const phone = readText('../src/phone-ui.ts')

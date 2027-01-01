@@ -9,7 +9,7 @@
         "width": 100,
         "xPosition": 76,
         "yPosition": 44,
-        "zOrderIndex": 1
+        "zOrderIndex": 0
       },
       {
         "containerID": 10,
@@ -27,7 +27,7 @@
         "width": 100,
         "xPosition": 76,
         "yPosition": 144,
-        "zOrderIndex": 1
+        "zOrderIndex": 2
       },
       {
         "containerID": 12,
@@ -36,7 +36,7 @@
         "width": 100,
         "xPosition": 176,
         "yPosition": 144,
-        "zOrderIndex": 1
+        "zOrderIndex": 3
       }
     ],
     "textObject": [
@@ -48,7 +48,7 @@
         "width": 322,
         "xPosition": 15,
         "yPosition": 32,
-        "zOrderIndex": 9
+        "zOrderIndex": 11
       },
       {
         "containerID": 2,
@@ -58,7 +58,7 @@
         "width": 56,
         "xPosition": 15,
         "yPosition": 60,
-        "zOrderIndex": 2
+        "zOrderIndex": 4
       },
       {
         "containerID": 3,
@@ -68,7 +68,7 @@
         "width": 56,
         "xPosition": 61,
         "yPosition": 60,
-        "zOrderIndex": 3
+        "zOrderIndex": 5
       },
       {
         "containerID": 4,
@@ -78,7 +78,7 @@
         "width": 56,
         "xPosition": 107,
         "yPosition": 60,
-        "zOrderIndex": 4
+        "zOrderIndex": 6
       },
       {
         "containerID": 5,
@@ -88,7 +88,7 @@
         "width": 56,
         "xPosition": 153,
         "yPosition": 60,
-        "zOrderIndex": 5
+        "zOrderIndex": 7
       },
       {
         "containerID": 6,
@@ -98,7 +98,7 @@
         "width": 56,
         "xPosition": 199,
         "yPosition": 60,
-        "zOrderIndex": 6
+        "zOrderIndex": 8
       },
       {
         "containerID": 7,
@@ -108,7 +108,7 @@
         "width": 56,
         "xPosition": 245,
         "yPosition": 60,
-        "zOrderIndex": 7
+        "zOrderIndex": 9
       },
       {
         "containerID": 8,
@@ -118,7 +118,7 @@
         "width": 56,
         "xPosition": 291,
         "yPosition": 60,
-        "zOrderIndex": 8
+        "zOrderIndex": 10
       }
     ]
   },
@@ -132,7 +132,7 @@
         "width": 100,
         "xPosition": 188,
         "yPosition": 44,
-        "zOrderIndex": 1
+        "zOrderIndex": 0
       },
       {
         "containerID": 10,
@@ -150,7 +150,7 @@
         "width": 100,
         "xPosition": 188,
         "yPosition": 144,
-        "zOrderIndex": 1
+        "zOrderIndex": 2
       },
       {
         "containerID": 12,
@@ -159,7 +159,7 @@
         "width": 100,
         "xPosition": 288,
         "yPosition": 144,
-        "zOrderIndex": 1
+        "zOrderIndex": 3
       }
     ],
     "textObject": [
@@ -171,7 +171,7 @@
         "width": 576,
         "xPosition": 0,
         "yPosition": 6,
-        "zOrderIndex": 9
+        "zOrderIndex": 11
       },
       {
         "containerID": 2,
@@ -181,7 +181,7 @@
         "width": 56,
         "xPosition": 127,
         "yPosition": 74,
-        "zOrderIndex": 2
+        "zOrderIndex": 5
       },
       {
         "containerID": 3,
@@ -191,7 +191,7 @@
         "width": 56,
         "xPosition": 173,
         "yPosition": 74,
-        "zOrderIndex": 3
+        "zOrderIndex": 6
       },
       {
         "containerID": 4,
@@ -201,7 +201,7 @@
         "width": 56,
         "xPosition": 219,
         "yPosition": 74,
-        "zOrderIndex": 4
+        "zOrderIndex": 7
       },
       {
         "containerID": 5,
@@ -211,7 +211,7 @@
         "width": 324,
         "xPosition": 125,
         "yPosition": 46,
-        "zOrderIndex": 1
+        "zOrderIndex": 4
       },
       {
         "containerID": 6,
@@ -221,7 +221,7 @@
         "width": 56,
         "xPosition": 311,
         "yPosition": 74,
-        "zOrderIndex": 6
+        "zOrderIndex": 8
       },
       {
         "containerID": 7,
@@ -231,7 +231,7 @@
         "width": 56,
         "xPosition": 357,
         "yPosition": 74,
-        "zOrderIndex": 7
+        "zOrderIndex": 9
       },
       {
         "containerID": 8,
@@ -241,7 +241,7 @@
         "width": 56,
         "xPosition": 403,
         "yPosition": 74,
-        "zOrderIndex": 8
+        "zOrderIndex": 10
       }
     ]
   }
