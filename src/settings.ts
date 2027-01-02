@@ -106,7 +106,7 @@ export const WIDGET_RICH_KEY = 'calwatch.widget.richCalendar'
  */
 export const BACKEND_API_VERSION = '3'
 /** 診断用の併送。バックエンドのロジック切替には使わない。 */
-export const APP_VERSION = '0.6.41'
+export const APP_VERSION = '0.6.42'
 
 /**
  * スマホのシステム設定のタイムゾーン（IANA名、例: Asia/Tokyo、

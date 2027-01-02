@@ -11,7 +11,7 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.41` (Beta)
+- Current version: `0.6.42` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
@@ -25,6 +25,10 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.42: listing text only. The store description no longer
+  mentions the test-view flag among the display settings sent to
+  the backend; display, settings, and what is sent are unchanged,
+  and the test logic stays in code. No Worker deploy is needed.
 - 0.6.41: test view entries commented out. The two-digit
   marker was confirmed on device in 0.6.40, so both the
   glasses-menu Test item and the phone-screen Test View toggle
@@ -426,7 +430,7 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=3&appVersion=0.6.41&language=en|ja&weekStart=0|1|6
+    ?api=3&appVersion=0.6.42&language=en|ja&weekStart=0|1|6
     &timeZone=America/New_York&test=0|1
 ```
 
@@ -541,7 +545,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.41 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.42 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:
