@@ -34,13 +34,17 @@
 //   実際に薄く見えるようにし（0.6.31の150は実機・プレビューで
 //   ほぼ同輝度に見えた）、今日はセルに合う角丸四角の輪郭で囲む
 //   （横長楕円は妙だという実機指摘。Dalbitの角丸四角が参考）。
-//   OFF時はプレーンテキストのまま（ウィジェットは透明タイルで
-//   画像を明示的に消す。backend/rich-widget.mjs参照）。
+//   OFF時はプレーンテキストのまま（ウィジェットは画像フィールド
+//   自体を返さず前回画像を消す。0.6.33、backend/worker.js参照）。
+// - プラグインだけ0.6.33でLightアトラス＋小さい数字（日付
+//   24→20px、年月26→22px、曜日20→17px）へ。ウィジェットは
+//   Regular・現行数値のまま（実機で今の感じでよい）。
 // - PNGは無圧縮DEFLATE（stored blocks）。プラグインのタイルは
 //   1枚約18KB・4枚約72KB（月送り等のときだけ送信）、ウィジェット
 //   のタイルは1枚約10KB・base64で4枚約54KB（応答256KB以内）。
 
 import { ATLAS_SIZE, RICH_FONT_ATLAS, type AtlasGlyph } from './rich-font-atlas-data.ts'
+import { RICH_FONT_ATLAS as RICH_FONT_ATLAS_LIGHT } from './rich-font-atlas-light-data.ts'
 import { formatMonthLine, weekdayLabel, type Language, type WeekStart } from './settings.ts'
 
 export const RICH_CANVAS = {
@@ -82,13 +86,19 @@ export interface RichTile {
   png: Uint8Array
 }
 
+type RichAtlas = Record<string, AtlasGlyph>
+
 const decodedCache = new Map<string, Uint8Array>()
 
 /** Decode one glyph: base64 -> RLE -> packed 4-bit -> 8-bit grayscale. */
-export function decodeAtlasGlyph(ch: string): Uint8Array {
-  const cached = decodedCache.get(ch)
+export function decodeAtlasGlyph(
+  ch: string,
+  atlas: RichAtlas = RICH_FONT_ATLAS
+): Uint8Array {
+  const cacheKey = `${atlas === RICH_FONT_ATLAS_LIGHT ? 'light' : 'regular'}:${ch}`
+  const cached = decodedCache.get(cacheKey)
   if (cached) return cached
-  const glyph = RICH_FONT_ATLAS[ch]
+  const glyph = atlas[ch]
   const pixels = new Uint8Array(glyph ? glyph.w * glyph.h : 0)
   if (glyph && glyph.d) {
     const binary = atob(glyph.d)
@@ -108,17 +118,20 @@ export function decodeAtlasGlyph(ch: string): Uint8Array {
       pixels[i] = nibble * 17
     }
   }
-  decodedCache.set(ch, pixels)
+  decodedCache.set(cacheKey, pixels)
   return pixels
 }
 
-function atlasGlyph(ch: string): AtlasGlyph {
-  return RICH_FONT_ATLAS[ch] ?? RICH_FONT_ATLAS[' ']
+function atlasGlyph(ch: string, atlas: RichAtlas): AtlasGlyph {
+  return atlas[ch] ?? atlas[' ']
 }
 
 /** Width of a string in em units at the atlas advances. */
-export function atlasTextWidthEm(text: string): number {
-  return [...text].reduce((sum, ch) => sum + atlasGlyph(ch).a, 0)
+export function atlasTextWidthEm(
+  text: string,
+  atlas: RichAtlas = RICH_FONT_ATLAS
+): number {
+  return [...text].reduce((sum, ch) => sum + atlasGlyph(ch, atlas).a, 0)
 }
 
 function sampleGlyph(
@@ -156,16 +169,17 @@ export function drawAtlasTextLine(
   baselineY: number,
   fontSizePx: number,
   intensity = 255,
-  invert = false
+  invert = false,
+  atlas: RichAtlas = RICH_FONT_ATLAS
 ): void {
-  const widthEm = atlasTextWidthEm(text)
+  const widthEm = atlasTextWidthEm(text, atlas)
   const scale = fontSizePx / ATLAS_SIZE
   let cursorX = centerX - (widthEm * fontSizePx) / 2
 
   for (const ch of text) {
-    const glyph = atlasGlyph(ch)
+    const glyph = atlasGlyph(ch, atlas)
     if (glyph.w > 0 && glyph.h > 0) {
-      const pixels = decodeAtlasGlyph(ch)
+      const pixels = decodeAtlasGlyph(ch, atlas)
       const destX = cursorX + glyph.x * scale
       const destY = baselineY - (glyph.h + glyph.y) * scale
       const destW = glyph.w * scale
@@ -300,6 +314,7 @@ export interface RichCalendarInput {
 }
 
 interface RichMetrics {
+  atlas: RichAtlas
   width: number
   height: number
   columnPitch: number
@@ -319,26 +334,31 @@ interface RichMetrics {
 }
 
 const PLUGIN_METRICS: RichMetrics = {
+  // 0.6.33: プラグインだけ数字が大きく太く見えた実機指摘で、
+  // Lightアトラス＋一段小さい字へ。カード／全画面（ウィジェット）
+  // は今の感じでよいとのことなのでRegular・現行数値のまま。
+  atlas: RICH_FONT_ATLAS_LIGHT,
   width: RICH_CANVAS.width,
   height: RICH_CANVAS.height,
   columnPitch: RICH_CANVAS.columnPitch,
-  monthFontPx: 26,
-  monthBaselineY: 24,
-  weekdayFontPx: 20,
-  weekdayFontPxJa: 20,
-  weekdayBaselineY: 52,
+  monthFontPx: 22,
+  monthBaselineY: 22,
+  weekdayFontPx: 17,
+  weekdayFontPxJa: 17,
+  weekdayBaselineY: 50,
   firstRowTop: 56,
   rowHeight: 28,
-  dayFontPx: 24,
-  dayBaselineOffset: 21,
-  // セル46×28pxに対し角丸四角は42×24px・角半径6px（左右2px・
-  // 上下2pxの余白）。2桁数字（送り幅約27.5px）も内側に収まる。
-  todayBoxHalfWidth: 21,
-  todayBoxHalfHeight: 12,
-  todayBoxRadius: 6,
+  dayFontPx: 20,
+  dayBaselineOffset: 20,
+  // セル46×28pxに対し角丸四角は36×22px・角半径5px。20pxの
+  // 2桁数字（送り幅約22.9px）に対して左右約6.5pxの余白。
+  todayBoxHalfWidth: 18,
+  todayBoxHalfHeight: 11,
+  todayBoxRadius: 5,
 }
 
 const WIDGET_METRICS: RichMetrics = {
+  atlas: RICH_FONT_ATLAS,
   width: RICH_WIDGET_CANVAS.width,
   height: RICH_WIDGET_CANVAS.height,
   columnPitch: RICH_WIDGET_CANVAS.columnPitch,
@@ -413,7 +433,8 @@ function renderRichFramebuffer(
   drawAtlasTextLine(
     fb, width, height,
     formatMonthLine(input.year, input.month, input.language),
-    width / 2, metrics.monthBaselineY, metrics.monthFontPx
+    width / 2, metrics.monthBaselineY, metrics.monthFontPx,
+    255, false, metrics.atlas
   )
 
   // Weekday row; weekends dimmer. No rules (removed in 0.6.31).
@@ -427,7 +448,8 @@ function renderRichFramebuffer(
       input.language === 'ja'
         ? metrics.weekdayFontPxJa
         : metrics.weekdayFontPx,
-      weekend ? RICH_WEEKEND_INTENSITY : 255
+      weekend ? RICH_WEEKEND_INTENSITY : 255,
+      false, metrics.atlas
     )
   }
 
@@ -460,7 +482,8 @@ function renderRichFramebuffer(
     drawAtlasTextLine(
       fb, width, height, String(day), centerX, baselineY,
       metrics.dayFontPx,
-      isToday || !weekend ? 255 : RICH_WEEKEND_INTENSITY
+      isToday || !weekend ? 255 : RICH_WEEKEND_INTENSITY,
+      false, metrics.atlas
     )
   }
   return fb

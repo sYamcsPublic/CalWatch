@@ -11,7 +11,7 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.32` (Beta)
+- Current version: `0.6.33` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
@@ -27,6 +27,16 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.33: device-feedback fixes. Rich off still showed the image
+  area covering the plain text (empty values in 0.6.31, transparent
+  tiles in 0.6.32 — the official docs treat transparency as black,
+  and the black pixels overwrote the text), so rich off now omits
+  the image fields entirely, which the docs say clears the previous
+  image; `defaultData` likewise carries no image fields, and the
+  layout zOrder groups swapped (text 0–7, images 8–11) as a hedge.
+  The plugin rich calendar alone gets smaller, thinner digits
+  (Noto Sans Light atlas; day 24→20px, month 26→22px, weekday
+  20→17px) while the widget card/expanded keep Regular as-is.
 - 0.6.32: device-feedback fixes. Rich off now returns transparent
   PNG tiles instead of empty image values (empty values left an
   opaque cover over the middle text columns on device), and the
@@ -193,24 +203,31 @@ Measured limits behind the design (pinned in `tests/calwatch.test.mjs`):
   names and binding, so the response carries one set of four tiles.
   Rich on: the backend generates the tiles (base64 PNG) and empties the
   calendar text, keeping only the expanded date line. Rich off: plain
-  text as before, with fully transparent PNG tiles (palette + tRNS)
-  that explicitly replace and clear any previous image. Empty image
-  values were tried in 0.6.31, but on device the image area stayed as
-  an opaque cover over the middle text columns, so 0.6.32 sends real
-  transparent tiles instead; the image containers also sit below
-  every text container in zOrder. Generation happens on the widget's
-  60-second fetch, never per second. Measured response sizes: 55,531 bytes
-  plain-with-transparent-tiles, 54,605 bytes rich (four
-  10,168-byte tiles, 54,240 base64 characters), both far below the
-  256KB widget limit. `defaultData` in the manifest is the plain
-  sample (December 2026, today the 28th in brackets) with transparent
-  tiles, matching the default-off experience; live data replaces it
-  on the first fetch.
+  text as before, with the image fields omitted entirely — the
+  official docs say missing live image values clear the previous
+  image. Empty image values (0.6.31) and transparent PNG tiles
+  (0.6.32) were both tried, but on device the image area stayed as
+  an opaque cover over the middle text columns either way; the docs
+  treat transparency as black (unlit), and the image's black pixels
+  overwrite the text underneath, so any returned tile covers it.
+  As a hedge the layout also puts text at zOrder 0–7 and images at
+  8–11 (0.6.33; rich on empties the calendar text, so the rich view
+  is unaffected either way the renderer stacks them). Generation
+  happens on the widget's 60-second fetch, never per second.
+  Measured response sizes: 1,119 bytes plain (English; 1,144
+  Japanese), 54,605 bytes rich (four 10,168-byte tiles, 54,240
+  base64 characters), both far below the 256KB widget limit.
+  `defaultData` in the manifest is the plain sample (December 2026,
+  today the 28th in brackets) with no image fields, matching the
+  default-off experience; live data replaces it on the first fetch.
 - Glyphs come from a pre-rendered atlas generated from OFL fonts (Noto
   Sans Regular and Noto Sans CJK JP Regular; see `licenses/` and
   `scripts/generate-rich-font-atlas.py`), following the Next Ride atlas
   method. SemiBold (0.6.30) looked too bold on device, so 0.6.31 uses
-  Regular; CJK was already Regular. That Next Ride atlas itself only
+  Regular; CJK was already Regular. The plugin alone uses a Light
+  atlas with smaller digits since 0.6.33 (day 20px, month 22px,
+  weekday 17px; `src/rich-font-atlas-light-data.ts`), because its
+  digits looked too large and bold while the widget's looked right. That Next Ride atlas itself only
   carries digits and a few letters, so it could not render
   weekday/month names or Japanese kanji. No font file ships and
   nothing is fetched at runtime; the atlas data is text (base64), so it
@@ -259,7 +276,8 @@ CalWatch/
 │   ├── phone.css             # Phone screen styles
 │   ├── settings.ts           # Shared settings, language expressions, Wareki era handling
 │   ├── rich-calendar.ts      # Rich calendar: atlas rendering, plugin/widget PNG tiles
-│   └── rich-font-atlas-data.ts # Generated glyph atlas (base64 text)
+│   ├── rich-font-atlas-data.ts # Generated glyph atlas, Regular (base64 text)
+│   └── rich-font-atlas-light-data.ts # Generated glyph atlas, Light, plugin only
 ├── public/widget/
 │   ├── layout.json           # Widget layout (8 text + 4 rich image containers per view)
 │   ├── manifest.json         # Widget data source, bindings, config, preview defaultData
@@ -299,21 +317,21 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=3&appVersion=0.6.32&language=en|ja&weekStart=0|1|6&rich=0|1
+    ?api=3&appVersion=0.6.33&language=en|ja&weekStart=0|1|6&rich=0|1
     &timeZone=America/New_York
 ```
 
 - The response contains `header` / `col0`–`col6` for the card and
   `headerExpanded` / `ecol0`–`ecol6` for the expanded view. Column strings
   are identical between the two; the expanded header adds the date and time.
-  `api=3` responses also carry `rich0`–`rich3` (base64 PNG tiles when
-  rich is on, transparent PNG tiles that clear the image when off).
+  `api=3` responses also carry `rich0`–`rich3` when rich is on
+  (base64 PNG tiles); when rich is off the image fields are omitted
+  entirely, which clears any previous image.
 - `?year=2026&month=12` is also accepted for manual checks. Missing or
   invalid values fall back to the defaults (English, Sunday start,
   `Asia/Tokyo`). The `timeZone` value is validated with `Intl` before
-  use. The response is 55,531 bytes plain-with-transparent-tiles and
-  54,605 bytes rich, far
-  below the 256KB widget limit.
+  use. The response is 1,119 bytes plain (English) and 54,605 bytes
+  rich, far below the 256KB widget limit.
 - Version negotiation (0.6.30, `api=3` in 0.6.31): the widget declares
   `api`, the compatibility contract for the display logic, plus
   `appVersion` for diagnostics. The backend switches logic on `api`
@@ -407,7 +425,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.32 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.33 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:
@@ -473,7 +491,7 @@ it needs no version bump, pack, upload, or promotion.
 | Widget refresh interval | Minimum 60 seconds (this app uses 60) |
 | Text containers | At most 8 per view (widget views declare 8 text + 4 image; rich plugin uses 2 text + 4 image) |
 | Image containers | At most 4 per view; plugin max 288×144px each, widget max 100×100px each |
-| Widget response | At most 256KB (this app: 55,531 bytes plain, 54,605 bytes rich) |
+| Widget response | At most 256KB (this app: 1,119 bytes plain, 54,605 bytes rich) |
 | Widget endpoint | HTTPS required for release packages |
 | Font | Fixed system font, size 20, line height 28px for text; rich prototype uses a pre-rendered glyph atlas |
 
@@ -485,5 +503,5 @@ collected or sent anywhere.
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE)
 file for details. The rich calendar glyph atlas was rendered from OFL
-fonts (Noto Sans Regular, Noto Sans CJK JP Regular); their licence texts are in
+fonts (Noto Sans Regular/Light, Noto Sans CJK JP Regular); their licence texts are in
 `licenses/`.

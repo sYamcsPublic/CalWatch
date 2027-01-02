@@ -22,6 +22,18 @@ Licence texts live in licenses/. Usage (Pillow required):
   python3 scripts/generate-rich-font-atlas.py \
     --noto-sans NotoSans-Regular.ttf \
     --noto-cjk-jp NotoSansCJK-Regular.ttc
+
+Plugin-only Light atlas (0.6.33: plugin digits looked too large and
+too bold on device, while the widget card/expanded look was right,
+so the plugin gets its own thinner atlas and the widget keeps
+Regular; the backend copy is unused for Light, hence /tmp):
+
+  python3 scripts/generate-rich-font-atlas.py \
+    --noto-sans NotoSans-Light.ttf \
+    --noto-cjk-jp NotoSansCJK-Regular.ttc \
+    --latin-label "Noto Sans Light" \
+    --out src/rich-font-atlas-light-data.ts \
+    --out-backend /tmp/rich-font-atlas-light-data.mjs
 """
 
 import argparse
@@ -105,6 +117,11 @@ def main() -> None:
     parser.add_argument(
         "--out-backend", default="backend/rich-font-atlas-data.mjs"
     )
+    parser.add_argument(
+        "--latin-label",
+        default="Noto Sans Regular",
+        help="Latin font name written into the generated header",
+    )
     args = parser.parse_args()
 
     latin_font = ImageFont.truetype(args.noto_sans, SIZE)
@@ -125,7 +142,7 @@ def main() -> None:
         " * Pre-rendered glyph atlas data (generated, do not edit by hand).",
         " *",
         " * Glyphs were rendered once at generation time from OFL-licensed fonts:",
-        " * - Noto Sans Regular (digits and Latin letters)",
+        f" * - {args.latin_label} (digits and Latin letters)",
         " * - Noto Sans CJK JP Regular (Japanese weekday/era kanji)",
         " * No font files are bundled and nothing is fetched at runtime; only",
         " * these small grayscale bitmaps ship. Licence texts live in licenses/.",

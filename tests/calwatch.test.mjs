@@ -33,11 +33,10 @@ import {
   renderRichWidgetTiles,
 } from '../src/rich-calendar.ts'
 import { RICH_FONT_ATLAS } from '../src/rich-font-atlas-data.ts'
+import { RICH_FONT_ATLAS as RICH_FONT_ATLAS_LIGHT } from '../src/rich-font-atlas-light-data.ts'
 import {
   RICH_WEEKEND_INTENSITY,
-  encodeTransparentPng,
   renderRichWidgetTilePngs as backendRichTilePngs,
-  renderTransparentWidgetTilesBase64,
 } from '../backend/rich-widget.mjs'
 import worker from '../backend/worker.js'
 
@@ -267,32 +266,34 @@ test('backend version negotiation: api=2 declares the new expressions', async ()
   // Unknown future api values clamp to the newest known contract (api=3).
   const future = await fetchCalendar('year=2026&month=12&api=99&language=en&timeZone=Asia/Tokyo')
   assert.equal(future.data.header.trim(), 'Dec 2026')
-  // Clamped to api=3 with rich undeclared: transparent clear tiles.
-  assert.equal(future.data.rich0, renderTransparentWidgetTilesBase64()[0])
+  // Clamped to api=3 with rich undeclared: plain, no image fields
+  // at all (0.6.33; missing image values clear the previous image).
+  assert.ok(!('rich0' in future.data))
   // Invalid values fall back safely, never error.
   const invalid = await fetchCalendar('api=2&language=fr&weekStart=9&timeZone=Nope')
   assert.match(invalid.data.header.trim(), /^[A-Z][a-z]{2} \d{4}$/)
 })
 
-test('widget response sizes: transparent-clear plain and rich, both under 256KB', async () => {
+test('widget response sizes: plain (no image fields) and rich, both under 256KB', async () => {
   for (const language of ['en', 'ja']) {
     const { bytes } = await fetchCalendar(
       `year=2026&month=12&api=3&language=${language}&weekStart=6&rich=0&timeZone=America/New_York`
     )
-    // Measured 0.6.32 plain (api=3, rich off): 55,531 bytes for
-    // Dec 2026 English, including four transparent rich0-rich3
-    // tiles that explicitly clear any previous image. (0.6.31 sent
-    // empty strings, about 1.2KB, but on device the image area
-    // stayed as an opaque cover over the middle text columns.)
+    // Measured 0.6.33 plain (api=3, rich off): about 1.2KB. The
+    // image fields are omitted entirely so the App clears any
+    // previous image (official docs). Empty strings (0.6.31) and
+    // transparent tiles (0.6.32; transparency is treated as black,
+    // and the black pixels overwrote the text) both left an opaque
+    // cover over the middle text columns on device.
     assert.ok(bytes < 256 * 1024, `${language} response ${bytes} bytes`)
-    assert.ok(bytes > 50000 && bytes < 60000, `${language} response ${bytes} bytes`)
+    assert.ok(bytes > 500 && bytes < 3000, `${language} response ${bytes} bytes`)
   }
   // Rich on: four 100x100 stored-DEFLATE PNG tiles, base64, shared by
   // card and expanded through one binding. Measured 0.6.31:
   // 54,605 bytes total for Dec 2026 English (headerExpanded time
   // padding can move it by a few bytes). Pin the measured scale.
   const rich = await fetchCalendar(
-    'year=2026&month=12&api=3&appVersion=0.6.32&language=en&rich=1&timeZone=Asia/Tokyo'
+    'year=2026&month=12&api=3&appVersion=0.6.33&language=en&rich=1&timeZone=Asia/Tokyo'
   )
   assert.ok(rich.bytes < 256 * 1024, `rich response ${rich.bytes} bytes`)
   assert.ok(
@@ -312,40 +313,24 @@ test('widget response sizes: transparent-clear plain and rich, both under 256KB'
   assert.equal(rich.data.col0, '')
   assert.equal(rich.data.ecol3, '')
   assert.match(rich.data.headerExpanded.trim(), /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d+ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}$/)
-  // Rich off keeps the plain text and returns fully transparent
-  // PNG tiles that explicitly replace/clear any previous image
-  // (ON -> OFF and OFF-from-start; 0.6.32 fix for the opaque cover
-  // that empty strings left on device). The tiles are real 100x100
-  // palette PNGs whose only palette entry has alpha 0 (tRNS).
+  // Rich off keeps the plain text and omits the image fields
+  // entirely (0.6.33): the official docs say missing live image
+  // values clear the previous image, while empty strings (0.6.31)
+  // and transparent tiles (0.6.32; transparency is treated as
+  // black and overwrote the text) both left a cover on device.
   const plain = await fetchCalendar(
     'year=2026&month=12&api=3&language=en&rich=0&timeZone=Asia/Tokyo'
   )
   assert.equal(plain.data.header.trim(), 'Dec 2026')
   assert.ok(plain.data.col0.startsWith(' Sun'))
-  const clear = renderTransparentWidgetTilesBase64()
   for (let i = 0; i < 4; i++) {
-    assert.equal(plain.data[`rich${i}`], clear[i])
-    assert.notEqual(plain.data[`rich${i}`], '')
-    const png = Buffer.from(plain.data[`rich${i}`], 'base64')
-    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
-    const view = new DataView(png.buffer, png.byteOffset)
-    assert.equal(view.getUint32(16), 100)
-    assert.equal(view.getUint32(20), 100)
-    assert.equal(png[25], 3) // IHDR color type: palette
-    // tRNS chunk: palette index 0 alpha must be 0 (fully transparent).
-    const trns = png.indexOf('tRNS')
-    assert.ok(trns > 0)
-    assert.equal(png[trns + 4], 0)
+    assert.ok(!(`rich${i}` in plain.data), `rich${i} must be omitted`)
   }
-  assert.deepEqual(
-    Buffer.from(clear[0], 'base64'),
-    Buffer.from(encodeTransparentPng(100, 100))
-  )
-  // Invalid rich values stay plain with clear tiles, never error.
+  // Invalid rich values stay plain without image fields, never error.
   const invalidRich = await fetchCalendar(
     'year=2026&month=12&api=3&language=en&rich=yes&timeZone=Asia/Tokyo'
   )
-  assert.equal(invalidRich.data.rich0, clear[0])
+  assert.ok(!('rich0' in invalidRich.data))
   assert.equal(invalidRich.data.header.trim(), 'Dec 2026')
 })
 
@@ -457,19 +442,19 @@ test('rich framebuffer: rounded-rect today in cell, no rules, dimmed weekends', 
   assert.notDeepEqual(en, ja)
   // Today (Sat 3 Apr, column 6, row 0) is boxed by a rounded-
   // rectangle outline inside its 46x28 cell (0.6.32; the wide
-  // ellipse looked odd on device). Box is 42x24, corner radius 6:
-  // the left/right/top/bottom edges are bright, the corners are
-  // rounded away, the interior is not filled, and no ink crosses
-  // the cell boundary.
+  // ellipse looked odd on device). Plugin box is 36x22, corner
+  // radius 5 (0.6.33, with the smaller 20px digits): the edges
+  // are bright, the corners are rounded away, the interior is
+  // not filled, and no ink crosses the cell boundary.
   const cellX = 6 * 46
   const cellY = 56
-  const ringLeft = en[(cellY + 14) * RICH_CANVAS.width + (cellX + 2)]
+  const ringLeft = en[(cellY + 14) * RICH_CANVAS.width + (cellX + 5)]
   assert.ok(ringLeft > 150, `box left edge ink ${ringLeft}`)
-  const ringTop = en[(cellY + 2) * RICH_CANVAS.width + (cellX + 23)]
+  const ringTop = en[(cellY + 3) * RICH_CANVAS.width + (cellX + 23)]
   assert.ok(ringTop > 150, `box top edge ink ${ringTop}`)
   // Corner pixel of the cell stays black (rounded, not square, and
   // not an ellipse touching the cell middle rows only).
-  assert.equal(en[(cellY + 2) * RICH_CANVAS.width + (cellX + 2)], 0)
+  assert.equal(en[(cellY + 3) * RICH_CANVAS.width + (cellX + 5)], 0)
   assert.equal(en[(cellY + 14) * RICH_CANVAS.width + (cellX + 23)], 0)
   // No rules: the old weekday rule row (y=58) and column rules are
   // gone; a point on the old rule away from glyphs stays black.
@@ -483,14 +468,28 @@ test('rich framebuffer: rounded-rect today in cell, no rules, dimmed weekends', 
   assert.equal(widget[45 * 200 + 5], 0)
   const widgetRing = widget[(48 + 12) * 200 + Math.round(6 * (200 / 7) + 1)]
   assert.ok(widgetRing > 100, `widget box edge ink ${widgetRing}`)
-  // Thinner font (0.6.31): the atlas is Noto Sans Regular, not
-  // SemiBold. Pin the digit glyph box and the generation script.
+  // Thinner font: widget atlas is Noto Sans Regular (0.6.31, not
+  // SemiBold); the plugin gets its own Light atlas (0.6.33, plugin
+  // digits looked too large/bold while the widget looked right).
+  // Pin the digit glyph boxes and the generation script.
   assert.equal(RICH_FONT_ATLAS['0'].w, 35)
+  assert.equal(RICH_FONT_ATLAS_LIGHT['0'].w, 34)
   const atlasScript = readText('../scripts/generate-rich-font-atlas.py')
   assert.ok(atlasScript.includes('NotoSans-Regular.ttf'))
+  assert.ok(atlasScript.includes('NotoSans-Light.ttf'))
   assert.ok(!atlasScript.includes('NotoSans-SemiBold.ttf'))
   const atlasData = readText('../src/rich-font-atlas-data.ts')
   assert.ok(atlasData.includes('Noto Sans Regular'))
+  const lightAtlasData = readText('../src/rich-font-atlas-light-data.ts')
+  assert.ok(lightAtlasData.includes('Noto Sans Light'))
+  // Plugin metrics are pinned in the source (0.6.33): day 20px,
+  // month 22px, weekday 17px; widget metrics stay day 20px on the
+  // 200x200 canvas with the Regular atlas.
+  const richSource = readText('../src/rich-calendar.ts')
+  assert.ok(richSource.includes('atlas: RICH_FONT_ATLAS_LIGHT'))
+  assert.ok(richSource.includes('monthFontPx: 22'))
+  assert.ok(richSource.includes('weekdayFontPx: 17'))
+  assert.ok(richSource.includes('dayFontPx: 20'))
   // Weekend ink is dimmer than weekday ink but still visible.
   const maxInColumn = (fb, columnIndex) => {
     let max = 0
@@ -547,7 +546,7 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.32'])
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.33'])
   // Rich on/off rides the config route too (api=3 contract).
   assert.equal(manifest.data.request.query.rich.from, 'config.rich')
   assert.equal(
@@ -562,12 +561,12 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
   assert.ok(main.includes('WIDGET_RICH_KEY'))
   assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
   // defaultData is the plain sample (Dec 2026, today the 28th in
-  // brackets) with transparent rich tiles and rich=0, matching the
-  // default-off experience (0.6.32; the 0.6.31 rich sample covered
-  // the plain text when rich was off). Invalid sample images would
-  // invalidate the whole widget declaration, so pin decodability.
+  // brackets) with rich=0 and no image fields at all, matching the
+  // default-off experience (0.6.33; the 0.6.31 rich sample and the
+  // 0.6.32 transparent tiles both covered the plain text on
+  // device, transparency being treated as black).
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.32')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.33')
   assert.equal(manifest.defaultData.config.rich, '0')
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -580,17 +579,10 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
   for (let i = 0; i < 4; i++) {
     assert.equal(manifest.bindings[`rich${i}`].from, `data.rich${i}`)
     assert.equal(manifest.data.responseMap[`rich${i}`], `$.rich${i}`)
-    assert.equal(
-      manifest.defaultData.response[`rich${i}`],
-      renderTransparentWidgetTilesBase64()[i]
+    assert.ok(
+      !(`rich${i}` in manifest.defaultData.response),
+      `defaultData rich${i} must be omitted`
     )
-    const png = Buffer.from(manifest.defaultData.response[`rich${i}`], 'base64')
-    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
-    const view = new DataView(png.buffer, png.byteOffset)
-    assert.equal(view.getUint32(16), 100)
-    assert.equal(view.getUint32(20), 100)
-    assert.equal(png[25], 3) // palette; tRNS alpha 0 = transparent
-    assert.equal(png[png.indexOf('tRNS') + 4], 0)
   }
   const layout = readJson('../public/widget/layout.json')
   const expectedImageX = { card: 76, expanded: 188 }
@@ -612,11 +604,15 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
         expectedImageX[view] + (index % 2) * 100
       )
       assert.equal(image.yPosition, 44 + Math.floor(index / 2) * 100)
-      // Below every text container so plain text wins if an image
-      // value ever lingers.
+      // Above every text container in zOrder value (0.6.33): with
+      // text at 0-7 and images at 8-11, plain text is in front if
+      // the widget renderer treats smaller zOrder as front (the
+      // 0.6.31/0.6.32 arrangement, images below text, still showed
+      // the image covering the text on device). Rich ON empties
+      // the calendar text, so this cannot hurt the rich view.
       assert.ok(
-        image.zOrderIndex <
-          Math.min(...layout[view].textObject.map((t) => t.zOrderIndex))
+        image.zOrderIndex >
+          Math.max(...layout[view].textObject.map((t) => t.zOrderIndex))
       )
     }
     const ids = [...layout[view].textObject, ...layout[view].imageObject]
@@ -628,12 +624,16 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
     const zOrders = [...layout[view].textObject, ...layout[view].imageObject]
       .map((object) => object.zOrderIndex)
     assert.equal(new Set(zOrders).size, 12)
-    // Header stays on top; in expanded view the wide month column
-    // stays below the other columns.
+    // Header keeps the highest text zOrder; in expanded view the
+    // wide month column keeps the lowest (relative text order is
+    // unchanged from 0.6.32, only the group moved below images).
     const header = layout[view].textObject.find((t) =>
       t.containerName.startsWith('header')
     )
-    assert.equal(header.zOrderIndex, Math.max(...zOrders))
+    assert.equal(
+      header.zOrderIndex,
+      Math.max(...layout[view].textObject.map((t) => t.zOrderIndex))
+    )
     if (view === 'expanded') {
       const month = layout[view].textObject.find(
         (t) => t.containerName === 'ecol3'
@@ -668,7 +668,7 @@ test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.32')
+  assert.equal(app.version, '0.6.33')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)

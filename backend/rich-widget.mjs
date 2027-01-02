@@ -3,7 +3,8 @@
 // ウィジェットのデータ取得はEvenアプリが行い、表示データは
 // バックエンド応答で届くため、リッチ画像もここで生成して
 // base64 PNGとして返す（公式ドキュメント: 画像はbase64で返し、
-// アプリが変換して送る。欠落・不正な画像値は前回画像を消す）。
+// アプリが変換して送る。欠落・不正な画像値は前回画像を消し、
+// 透明は黒（消灯）扱い。OFF時の扱いは下の0.6.33注記参照）。
 // 宣言（layout.jsonの画像コンテナ4個・各100×100px）はehpk同梱で、
 // カード／タップ時全画面は同名コンテナ rich0〜rich3 で同じ
 // bindingを共有するので、応答に載るタイルは4枚分だけ。
@@ -257,82 +258,14 @@ function drawTodayRoundedRect(
   }
 }
 
-/**
- * Fully transparent 100x100 PNG tile (palette + tRNS, alpha 0).
- *
- * 0.6.32 fix: rich OFF used to return empty strings for rich0-rich3,
- * relying on the documented "missing/invalid image clears the
- * previous image" behaviour. On device the image area instead stayed
- * as an opaque cover over the middle text columns (the defaultData
- * rich sample / previous rich tiles were never cleared, and their
- * black background covers the plain text underneath). Returning an
- * explicit transparent image replaces whatever was there, so
- * ON -> OFF and OFF-from-start both show the plain text. Palette
- * encoding keeps the tile the same ~10KB as a grayscale tile
- * (stored DEFLATE), so the OFF response stays well under 256KB.
- */
-export function encodeTransparentPng(width, height) {
-  const raw = new Uint8Array(height * (width + 1)) // filter 0 + index 0
-  const blocks = []
-  for (let offset = 0; offset < raw.length; offset += 65535) {
-    const chunk = raw.subarray(offset, Math.min(raw.length, offset + 65535))
-    const block = new Uint8Array(5 + chunk.length)
-    block[0] = offset + chunk.length >= raw.length ? 1 : 0
-    block[1] = chunk.length & 0xff
-    block[2] = (chunk.length >>> 8) & 0xff
-    const complement = 0xffff ^ chunk.length
-    block[3] = complement & 0xff
-    block[4] = (complement >>> 8) & 0xff
-    block.set(chunk, 5)
-    blocks.push(block)
-  }
-  const idat = new Uint8Array(
-    2 + blocks.reduce((sum, block) => sum + block.length, 0) + 4
-  )
-  idat[0] = 0x78
-  idat[1] = 0x01
-  let cursor = 2
-  for (const block of blocks) {
-    idat.set(block, cursor)
-    cursor += block.length
-  }
-  new DataView(idat.buffer).setUint32(cursor, adler32(raw))
-  const ihdr = new Uint8Array(13)
-  const ihdrView = new DataView(ihdr.buffer)
-  ihdrView.setUint32(0, width)
-  ihdrView.setUint32(4, height)
-  ihdr[8] = 8 // bit depth
-  ihdr[9] = 3 // color type: palette
-  const signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
-  const chunks = [
-    signature,
-    pngChunk('IHDR', ihdr),
-    pngChunk('PLTE', new Uint8Array([0, 0, 0])),
-    pngChunk('tRNS', new Uint8Array([0])), // palette index 0: alpha 0
-    pngChunk('IDAT', idat),
-    pngChunk('IEND', new Uint8Array()),
-  ]
-  const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
-  cursor = 0
-  for (const chunk of chunks) {
-    out.set(chunk, cursor)
-    cursor += chunk.length
-  }
-  return out
-}
-
-let transparentTilesCache = null
-
-/** Four transparent base64 PNG tiles that clear rich0-rich3 (rich OFF). */
-export function renderTransparentWidgetTilesBase64() {
-  if (!transparentTilesCache) {
-    const tile = bytesToBase64(
-      encodeTransparentPng(RICH_WIDGET_CANVAS.tileWidth, RICH_WIDGET_CANVAS.tileHeight)
-    )
-    transparentTilesCache = [tile, tile, tile, tile]
-  }
-  return transparentTilesCache
-}
+// リッチOFFの画像消去について（0.6.33）: 空文字（0.6.31）も
+// 透明PNGタイル（0.6.32）も実機では画像領域がプレーンテキスト
+// の覆いのまま残った。公式ドキュメントでは透明は「黒（消灯）
+// 扱い」で、画像の黒ピクセルが下のテキストを上書きするため、
+// どんなタイルを返しても覆いになる。そこでOFF時は画像
+// フィールド自体を返さず、公式の「Missing or invalid live
+// image values clear the previous image」で前回画像を消させる
+// （worker.js / server.cjs）。透明タイル生成はここから削除した。
 
 /**
  * Render the widget month grid into the 200x200 framebuffer.
