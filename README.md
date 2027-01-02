@@ -11,7 +11,7 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.36` (Beta)
+- Current version: `0.6.37` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
@@ -25,6 +25,17 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.37: date-line centering fix. Costing every digit at 11.5px
+  (0.6.18, to keep the start position fixed) overestimated lines
+  full of narrow `1` glyphs (actual width about 8px) and shifted
+  the center left — about 7px for `2027/1/2(土)11:51` in the
+  expanded view, more with seconds in the plugin. The date part is
+  now costed at actual width and the time part at its per-digit
+  average width, so the start position still never moves as the
+  clock ticks, but the mean center offset over a day is within
+  about 2px on the expanded view and the plugin, both languages.
+  Backend: only `api=3` gets the recentered pad; undeclared
+  (published 0.6.29) and `api=2` responses are unchanged.
 - 0.6.36: widget preview sample updated. The manifest
   `defaultData` now carries the fixed Dec 2026 rich calendar
   (month text plus the `rich0`–`rich3` image tiles, today boxed
@@ -362,7 +373,7 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=3&appVersion=0.6.36&language=en|ja&weekStart=0|1|6
+    ?api=3&appVersion=0.6.37&language=en|ja&weekStart=0|1|6
     &timeZone=America/New_York
 ```
 
@@ -477,7 +488,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.36 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.37 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:

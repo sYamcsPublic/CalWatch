@@ -165,8 +165,9 @@ function textWidthPx(text: string): number {
 }
 
 // 年月日曜時分秒の行の中央寄せ・実幅見積もりは settings.ts の
-// centerDateLine / dateLineWidthPx（0.6.18実測校正。数字をすべて
-// 同じ幅として扱い、秒が変わっても開始位置を動かさない）。
+// centerDateLine / dateLineWidthPx（0.6.18実測校正、0.6.37で
+// 日付は実幅・時刻は平均幅にし、秒が変わっても開始位置を
+// 動かさず中心を合わせる）。
 // 年月の行は0.6.8で空白1個分（約5px）左へ寄せる校正を入れた。
 // monthLineInWideColumn が同じ校正を再現する。
 
@@ -180,7 +181,7 @@ function alignHalfWidthPx(
   // 右端に約10pxの余白を残す。見積もりは実幅寄りの
   // dateLineWidthPx を使う（上記コメント参照）。
   // 左寄せはパディングなしで見切れようがなく、中央寄せは
-  // centerDateLine（文字種ごとの見積もり、0.6.15。0.6.16で空白1個分左へ）で計算する。
+  // centerDateLine（文字種ごとの見積もり、0.6.15〜0.6.37校正）で計算する。
   const leftPad = Math.max(
     0,
     Math.floor((widthPx - 10 - dateLineWidthPx(text)) / 5)
@@ -264,9 +265,9 @@ const HEADER_POSITION_STORAGE_KEY = 'calwatch.headerPositionIndex'
 function headerText(): string {
   const now = getZonedNowParts(resolveTimeZone(settings))
   // 言語で表現が変わる（en: Sat, 3 Apr 2027 07:03:08 /
-  // ja: 2027/4/3(土)7:03:08）。中央寄せは数字をすべて同じ幅として
+  // ja: 2027/4/3(土)7:03:08）。中央寄せは日付を実幅、時刻を平均幅で
   // 計算するため、秒・分が変わっても開始位置は動かない
-  // （centerDateLine の normalizeDigits）。曜日・月名・日の桁数が
+  // （0.6.37、centerDateLine）。曜日・月名・日の桁数が
   // 変わる日付変更のときだけパディングが変わり得る。
   const dateLine = formatDateLine(now, settings.language, true)
   if (headerOnly)

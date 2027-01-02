@@ -99,7 +99,7 @@ export const WIDGET_RICH_KEY = 'calwatch.widget.richCalendar'
  */
 export const BACKEND_API_VERSION = '3'
 /** 診断用の併送。バックエンドのロジック切替には使わない。 */
-export const APP_VERSION = '0.6.36'
+export const APP_VERSION = '0.6.37'
 
 /**
  * スマホのシステム設定のタイムゾーン（IANA名、例: Asia/Tokyo、
@@ -471,15 +471,42 @@ export function dateLineWidthPx(
 }
 
 /**
- * 日付行の中央寄せ。数字をすべて11.5pxとして扱うため、秒・分・時が
- * 変わっても左パディング（開始位置）が変わらない（0.6.18校正。
- * 「1」が入る秒だけ開始位置がかくっと動く問題への対処）。
+ * 中央寄せ計算用の日付行幅（0.6.37校正）。
+ * 0.6.18方式（数字をすべて11.5pxとして扱う）は開始位置こそ固定
+ * できたが、「1」（実幅約8px）が多い日付・時刻ほど実幅を過大評価
+ * し、中心が左へ寄っていた（例: 2027/1/2(土)11:51 は実測見積もり
+ * で中心が約7px左、秒まで11:51:11だと約12px左）。
+ * そこで、日付部分（その日は不変）は実幅で、時刻部分は桁ごとの
+ * 平均実幅（「1」の出現頻度を織り込んだ期待値）で計算する。
+ * 時刻の桁数（日本語の時が1桁か2桁か、秒の有無）だけで決まる
+ * ため、秒・分・時が変わっても左パディングは変わらず、かくつきは
+ * 出ない。中心は平均でほぼ合い、「1」が極端に多い瞬間だけ
+ * 数px左に寄る（開始位置固定との両立限界）。
+ * バックエンド（api=3）にも同じ計算があり、テストで一致を固定する。
+ * 旧API（api未宣言・api=2）の応答は従来方式のまま変えない。
+ */
+export function dateLineCenteringWidthPx(text: string): number {
+  const time = text.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (!time) return dateLineWidthPx(text)
+  const prefix = text.slice(0, time.index)
+  // 時の平均実幅: 1桁（0〜9）は約11.2px、2桁（00〜23）は約21.1px。
+  // 分・秒（00〜59）は十の位約10.9px＋一の位約11.2pxで約22.1px。
+  let width = dateLineWidthPx(prefix) + (time[1].length === 1 ? 11.2 : 21.1)
+  width += 4 + 22.1 // :MM
+  if (time[3]) width += 4 + 22.1 // :SS
+  return width
+}
+
+/**
+ * 日付行の中央寄せ。左パディングは日付と時刻の桁数だけで決まり、
+ * 秒・分・時が変わっても開始位置が変わらない（0.6.18のかくつき
+ * 対策を維持し、0.6.37で中心の左寄りを是正）。
  * 曜日・月名・日の桁数が変わる日付変更のときだけ変わり得る。
  */
 export function centerDateLine(text: string, widthPx: number): string {
   const leftPad = Math.max(
     0,
-    Math.round((widthPx - dateLineWidthPx(text, true)) / 2 / 5)
+    Math.round((widthPx - dateLineCenteringWidthPx(text)) / 2 / 5)
   )
   return ' '.repeat(leftPad) + text
 }

@@ -171,8 +171,9 @@ test('glasses menu labels follow the language and fit 32 bytes', () => {
 })
 
 test('centered date line padding is constant across the clock cycle', () => {
-  // Per-second updates must not move the start position: digits are
-  // normalized in the centering calculation.
+  // Per-second updates must not move the start position: the time
+  // part is costed at its per-digit average width (0.6.37), so the
+  // pad depends only on the date and the hour digit count.
   for (const language of ['en', 'ja']) {
     const pads = new Set()
     for (let hour = 0; hour < 24; hour++) {
@@ -197,9 +198,49 @@ test('centered date line padding is constant across the clock cycle', () => {
   const widest = 'Wed, 28 Dec 2027 23:59:59'
   const centered = centerDateLine(widest, 576)
   const pad = centered.length - centered.trimStart().length
-  const centerError = Math.abs(pad * 5 + dateLineWidthPx(widest, true) / 2 - 288)
+  const centerError = Math.abs(pad * 5 + dateLineWidthPx(widest) / 2 - 288)
   assert.ok(centerError <= 5, `center error ${centerError}px`)
   assert.ok(pad * 5 + dateLineWidthPx(widest) < 576)
+  // 0.6.37 regression: costing every digit at 11.5px overestimated
+  // lines full of narrow '1' glyphs and shifted the center left
+  // (2027/1/2(土)11:51 sat about 7px left of center). The date part
+  // is now costed at actual width and the time part at its average,
+  // so that line centers within one space step, and the mean center
+  // offset over a full day stays within about 2px on every surface.
+  const photoLine = '2027/1/2(土)11:51'
+  const photoPad =
+    centerDateLine(photoLine, 576).length - photoLine.length
+  assert.equal(photoPad, 42)
+  assert.ok(
+    Math.abs(photoPad * 5 + dateLineWidthPx(photoLine) / 2 - 288) <= 2.5
+  )
+  for (const [language, withSeconds] of [
+    ['ja', false],
+    ['en', false],
+    ['ja', true],
+    ['en', true],
+  ]) {
+    let offsetSum = 0
+    let count = 0
+    for (let hour = 0; hour < 24; hour++) {
+      for (let minute = 0; minute < 60; minute += 7) {
+        for (let second = 0; second < 60; second += 11) {
+          const line = formatDateLine(
+            { year: 2027, month: 1, day: 2, dow: 6, hour, minute, second },
+            language,
+            withSeconds
+          )
+          const linePad = centerDateLine(line, 576).length - line.length
+          offsetSum += linePad * 5 + dateLineWidthPx(line) / 2 - 288
+          count++
+        }
+      }
+    }
+    assert.ok(
+      Math.abs(offsetSum / count) <= 2,
+      `${language} seconds=${withSeconds} mean offset ${offsetSum / count}px`
+    )
+  }
 })
 
 test('month line widths: English month names vs Wareki', () => {
@@ -270,6 +311,13 @@ test('backend version negotiation: api=2 declares the new expressions', async ()
   assert.equal(ja.data.header.trim(), '令和8年12月')
   assert.match(ja.data.headerExpanded.trim(), /^\d{4}\/\d+\/\d+\([日月火水木金土]\)\d+:\d{2}$/)
   assert.ok(ja.data.col0.startsWith('   日'))
+  // api=2 keeps the pre-0.6.37 centering pad byte-for-byte (digits
+  // costed uniformly at 11.5px); only api=3 gets the recentered pad.
+  for (const data of [en.data, ja.data]) {
+    const line = data.headerExpanded.trim()
+    const legacyPad = Math.round((576 - dateLineWidthPx(line, true)) / 10)
+    assert.equal(data.headerExpanded.length - line.length, legacyPad)
+  }
   // api=2 never receives image fields, even with a stray rich=1.
   assert.ok(!('rich0' in en.data))
   const strayRich = await fetchCalendar('year=2026&month=12&api=2&language=en&rich=1&timeZone=Asia/Tokyo')
@@ -295,7 +343,7 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
     for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
       const { data, bytes } = await fetchCalendar(
-        `year=2026&month=12&api=3&appVersion=0.6.36&language=${language}${richParam}&timeZone=Asia/Tokyo`
+        `year=2026&month=12&api=3&appVersion=0.6.37&language=${language}${richParam}&timeZone=Asia/Tokyo`
       )
       assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
       assert.ok(
@@ -328,6 +376,15 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   )
   assert.equal(ja.data.header.trim(), '令和9年4月')
   assert.equal(ja.data.ecol3.trim(), '令和9年4月')
+  // api=3 expanded header uses the 0.6.37 recentered pad, identical
+  // to the plugin calculation for the same line.
+  for (const data of [en.data, ja.data]) {
+    const line = data.headerExpanded.trim()
+    assert.equal(
+      data.headerExpanded.length - line.length,
+      centerDateLine(line, 576).length - line.length
+    )
+  }
 })
 
 test('local backend server returns the same language data', async () => {
@@ -599,7 +656,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.36'])
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.37'])
   // Rich toggle removed (0.6.34): no rich config or query. The app
   // still mirrors the legacy key as '1' for the previous widget.
   assert.ok(!('rich' in manifest.config))
@@ -609,13 +666,13 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   assert.ok(main.includes('WIDGET_APP_VERSION_KEY, APP_VERSION'))
   assert.ok(main.includes("WIDGET_RICH_KEY, '1'"))
   assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
-  // defaultData is the app preview sample (0.6.36): the fixed
+  // defaultData is the app preview sample (0.6.37): the fixed
   // Dec 2026 rich calendar (month text, empty plain columns, and
   // the rich0-rich3 image tiles), so the preview shows the same
   // calendar as live data instead of the month line alone. Live
   // data replaces it on the first fetch.
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.36')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.37')
   assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -629,7 +686,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   for (let i = 0; i < 4; i++) {
     assert.equal(manifest.bindings[`rich${i}`].from, `data.rich${i}`)
     assert.equal(manifest.data.responseMap[`rich${i}`], `$.rich${i}`)
-    // Preview sample tiles are present (0.6.36) and are real
+    // Preview sample tiles are present (0.6.37) and are real
     // 100x100 PNGs, matching the layout image containers.
     const png = Buffer.from(manifest.defaultData.response[`rich${i}`], 'base64')
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
@@ -744,7 +801,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
 })
 
 test('widget preview defaultData matches the live rich rendering', async () => {
-  // 0.6.36: the Even app preview (manifest defaultData) shows the
+  // 0.6.37: the Even app preview (manifest defaultData) shows the
   // current rich calendar on both the card and the expanded view
   // (shared rich0-rich3 tiles), not just the month line. The
   // sample is fixed: Mon, 28 Dec 2026 16:24, English, Sunday week
@@ -774,7 +831,7 @@ test('widget preview defaultData matches the live rich rendering', async () => {
   // headerExpanded carries the real current time, so only its
   // fixed sample value is pinned, in the manifest test above.)
   const live = await fetchCalendar(
-    'year=2026&month=12&api=3&appVersion=0.6.36&language=en&weekStart=0&timeZone=Asia/Tokyo'
+    'year=2026&month=12&api=3&appVersion=0.6.37&language=en&weekStart=0&timeZone=Asia/Tokyo'
   )
   assert.deepEqual(Object.keys(preview), Object.keys(live.data))
   assert.equal(preview.header, live.data.header)
@@ -792,7 +849,7 @@ test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.36')
+  assert.equal(app.version, '0.6.37')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)

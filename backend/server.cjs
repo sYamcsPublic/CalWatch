@@ -15,7 +15,7 @@
 // エンドポイント:
 //   GET /calendar            … 今月（timeZone指定がなければAsia/Tokyo）のカレンダー
 //   GET /calendar?year=2026&month=12 … 指定月のカレンダー
-//   表示設定: ?api=3&appVersion=0.6.36&language=en|ja&weekStart=0|1|6&timeZone=IANA名
+//   表示設定: ?api=3&appVersion=0.6.37&language=en|ja&weekStart=0|1|6&timeZone=IANA名
 //   （未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 //   時刻はその現地時間で生成する、0.6.26）
 //
@@ -217,6 +217,27 @@ function dateLineWidthPx(text, normalizeDigits = false) {
 // 数字を太く見積もる分、空白1個分左寄せは相殺されるため付けない）。
 function centerDateLine(text, widthPx) {
   const leftPad = Math.max(0, Math.round((widthPx - dateLineWidthPx(text, true)) / 2 / 5))
+  return ' '.repeat(leftPad) + text
+}
+
+// 0.6.37: 数字一律11.5pxの正規化は「1」（実幅約8px）が多いほど
+// 実幅を過大評価し中心が左へ寄っていた（2027/1/2(土)11:51で約7px左）。
+// api=3では、日付部分は実幅、時刻部分は桁ごとの平均実幅で計算し、
+// 開始位置固定のまま中心を合わせる（プラグインの
+// dateLineCenteringWidthPx と同じ計算）。旧API（api未宣言・api=2）は
+// 上の centerDateLine のまま応答を変えない。
+function dateLineCenteringWidthPx(text) {
+  const time = text.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (!time) return dateLineWidthPx(text)
+  const prefix = text.slice(0, time.index)
+  let width = dateLineWidthPx(prefix) + (time[1].length === 1 ? 11.2 : 21.1)
+  width += 4 + 22.1
+  if (time[3]) width += 4 + 22.1
+  return width
+}
+
+function centerDateLineCurrent(text, widthPx) {
+  const leftPad = Math.max(0, Math.round((widthPx - dateLineCenteringWidthPx(text)) / 2 / 5))
   return ' '.repeat(leftPad) + text
 }
 
@@ -479,7 +500,10 @@ function generateCalendar(year, month, options) {
     header: centerMonthLine(monthLine, 322, baseMonthLine),
     col0: columns[0], col1: columns[1], col2: columns[2], col3: columns[3],
     col4: columns[4], col5: columns[5], col6: columns[6],
-    headerExpanded: centerDateLine(dateLine, 576),
+    headerExpanded:
+      displayOptions.api >= 3
+        ? centerDateLineCurrent(dateLine, 576)
+        : centerDateLine(dateLine, 576),
     ecol0: columns[0], ecol1: columns[1], ecol2: columns[2], ecol3,
     ecol4: columns[4], ecol5: columns[5], ecol6: columns[6],
   }
