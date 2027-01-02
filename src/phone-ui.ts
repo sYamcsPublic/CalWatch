@@ -323,12 +323,15 @@ export function initPhoneUi(
   lockRow.append(lockText, lockToggle)
   controlCard.append(lockRow)
 
-  // テスト表示（0.6.40）: プラグイン・ウィジェットと連動し
-  // （グラスメニューの「テスト」は0.6.41でコメントアウト）、
+  // テスト表示（0.6.40）: プラグイン・ウィジェットと連動し、
   // プラグイン・ウィジェット・このプレビューの今日を2027年
   // 1月22日として表示する。二桁日付のマーカー確認用で、状態は
   // 保存されず、アプリを開き直すと通常に戻る。
-  controlCard.append(el('div', 'phone-divider'))
+  // 0.6.41でグラスメニュー項目とこのスマホ側トグルの表示を
+  // コメントアウトした。ロジックは残置してあるため、将来また
+  // テストするときは下の append 2行と main.ts のメニュー項目の
+  // コメントを外すだけで再有効化できる。
+  // controlCard.append(el('div', 'phone-divider'))
   const testRow = el('div', 'phone-toggle-row')
   const testText = el(
     'div',
@@ -361,7 +364,7 @@ export function initPhoneUi(
   })
   testToggle.append(testInput, el('span', 'phone-toggle-track'))
   testRow.append(testText, testToggle)
-  controlCard.append(testRow)
+  // controlCard.append(testRow)
   controlSection.append(controlCard)
 
   // --- How to Use / 使い方 ---
@@ -376,8 +379,8 @@ export function initPhoneUi(
       'スワイプ下：翌月へ（ヘッダーのみ表示中は位置を次へ）',
     'Tap: back to this month, or switch header-only view / ' +
       'タップ：今月へ戻る／ヘッダーのみ表示と切り替え',
-    'Tap + long press: menu (Scroll Lock, Week Starts On, Language, Test) / ' +
-      'タップ＋長押し：メニュー（スクロール固定、週開始、言語、テスト）',
+    'Tap + long press: menu (Scroll Lock, Week Starts On, Language) / ' +
+      'タップ＋長押し：メニュー（スクロール固定、週開始、言語）',
     'Double tap: exit confirmation / ダブルタップ：終了確認',
   ]) {
     helpList.append(el('li', undefined, text))

@@ -1152,13 +1152,22 @@ test('test view: pretend today is 2027-01-22, plugin and widget (0.6.40)', async
   assert.ok(setTest.includes('current = { year: today.year, month: today.month }'))
   assert.ok(setTest.includes('phoneUi.updateTestMode(testMode)'))
   assert.ok(setTest.includes('await saveSettings()'))
-  // Phone toggle is linked to the same state.
+  // Phone toggle wiring stays, but its display is commented out
+  // since 0.6.41 (same for the glasses-menu item): the row is
+  // built but never appended, so nothing shows. Uncommenting the
+  // append lines re-enables it.
   assert.ok(main.includes('onTestModeChange: (on: boolean) => {'))
   assert.ok(main.includes('void setTestMode(on)'))
   const phone = readText('../src/phone-ui.ts')
   assert.ok(phone.includes('Test View (22 Jan 2027)'))
   assert.ok(phone.includes('handlers.onTestModeChange(testInput.checked)'))
   assert.ok(phone.includes('updateTestMode(on)'))
+  const activePhone = phone
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n')
+  assert.ok(!activePhone.includes('controlCard.append(testRow)'))
+  assert.ok(phone.includes('// controlCard.append(testRow)'))
   // Mirror key: written from the flag on every save, and startup
   // saves with the flag off, so a stale 1 never survives reopening.
   assert.ok(main.includes("WIDGET_TEST_KEY, testMode ? '1' : '0'"))

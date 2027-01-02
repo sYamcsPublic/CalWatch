@@ -25,14 +25,15 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
-- 0.6.41: glasses-menu Test item commented out. The two-digit
-  marker was confirmed on device in 0.6.40, so the Test item is
-  removed from the glasses menu (commented out in
-  `buildMenuObject`; uncomment to re-enable). The test logic
-  itself stays: the phone-screen Test View toggle, the
-  `test=1` widget declaration, and the backend handling are
-  unchanged, so no Worker deploy is needed. Menu order is back
-  to Scroll Lock, Week Starts On, Language.
+- 0.6.41: test view entries commented out. The two-digit
+  marker was confirmed on device in 0.6.40, so both the
+  glasses-menu Test item and the phone-screen Test View toggle
+  are removed from display (commented out; uncomment to
+  re-enable). The test logic itself stays: the pretend-today
+  rendering, the `test=1` widget declaration, and the backend
+  handling are unchanged, so no Worker deploy is needed. Menu
+  order is back to Scroll Lock, Week Starts On, Language, and
+  the listing text no longer mentions the test view.
 - 0.6.40: plugin marker vertical centering and widget test view.
   On device the plugin two-digit today marker had a narrower top
   margin than bottom (measured for the 22nd: digit ink y145-159
@@ -203,7 +204,7 @@ view and the plugin show both lines.
 | Swipe up | Previous month. In header-only view, move the header to the previous position. |
 | Swipe down | Next month. In header-only view, move the header to the next position. |
 | Tap | If another month is shown, return to this month. If this month is shown, toggle between the calendar and the header-only view. |
-| Tap + long press | Open the glasses menu (Scroll Lock, Week Starts On, Language). Menu items show the value you will switch to, not the current value, in the current display language. (The Test item added in 0.6.39 is commented out since 0.6.41; the test view itself remains on the phone screen.) |
+| Tap + long press | Open the glasses menu (Scroll Lock, Week Starts On, Language). Menu items show the value you will switch to, not the current value, in the current display language. (The Test item added in 0.6.39 and the phone-screen Test View toggle are commented out since 0.6.41; the test logic remains in code.) |
 | Long press | Return to this month (auxiliary; a long press right after a tap may be taken by the OS menu). |
 | Double tap | Exit confirmation dialog. |
 
@@ -229,9 +230,9 @@ header position keeps its own long-standing key
 the calendar preview are Controls, Display, then Language (0.6.34 order;
 this supersedes the 0.6.31 placement of Language directly below the
 preview). The glasses menu order is Scroll Lock, Week Starts On,
-Language (the Test item from 0.6.39 is commented out since
-0.6.41; the pretend-today test view remains switchable from
-the phone screen, not saved).
+Language (the Test item from 0.6.39 and the phone-screen
+Test View toggle are commented out since 0.6.41; the
+pretend-today test logic remains in code, not saved).
 
 | Setting | Values | Applies to |
 |---|---|---|
@@ -240,7 +241,6 @@ the phone screen, not saved).
 | Week Starts On (Display) | Sunday / Monday / Saturday | Phone preview, plugin, widget card, expanded view |
 | Time Zone (Display) | Auto (System) / Tokyo / Singapore / London / Paris-Berlin / New York / Chicago / Los Angeles / Honolulu / Sydney / UTC | Phone preview, plugin, widget card, expanded view. Phone screen only; not in the glasses menu |
 | Language | English / Japanese | Weekday, month name, month line, date line, and glasses menu wording everywhere; see below |
-| Test View (Controls) | On / Off | Pretends today is 22 Jan 2027 in the phone preview, plugin, widget card, and expanded view (clock keeps the real time). Not saved; reopening the app returns to the real today. Phone screen only since 0.6.41 (glasses-menu item commented out; logic kept) |
 
 ### Language in detail
 
