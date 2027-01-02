@@ -11,7 +11,7 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.38` (Beta)
+- Current version: `0.6.39` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
@@ -25,6 +25,16 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.39: plugin test view. A Test item at the end of the
+  glasses menu (after Scroll Lock, Week Starts On, Language)
+  switches the plugin to pretend today is Friday 22 Jan 2027, so
+  the two-digit today marker can be checked on the real glasses
+  (month line, weekday header, weekend dimming, and the marker
+  all follow 22 Jan; the clock keeps the real time). The item
+  then reads Back to today, the state is not saved, and closing
+  the app returns to the real today. The widget card, expanded
+  view, and backend responses (`api` undeclared, `api=2`,
+  `api=3`) are unchanged, so no Worker deploy is needed.
 - 0.6.38: widget today-marker widening. On the 200x200 widget
   image the rounded-rectangle box around a two-digit today left
   only about 0.8-1.8px between the digit ink and the frame
@@ -166,7 +176,7 @@ view and the plugin show both lines.
 | Swipe up | Previous month. In header-only view, move the header to the previous position. |
 | Swipe down | Next month. In header-only view, move the header to the next position. |
 | Tap | If another month is shown, return to this month. If this month is shown, toggle between the calendar and the header-only view. |
-| Tap + long press | Open the glasses menu (Scroll Lock, Week Starts On, Language). Menu items show the value you will switch to, not the current value, in the current display language. |
+| Tap + long press | Open the glasses menu (Scroll Lock, Week Starts On, Language, Test). Test pretends today is 22 Jan 2027 in the plugin only (not saved; closing the app returns to the real today). Menu items show the value you will switch to, not the current value, in the current display language. |
 | Long press | Return to this month (auxiliary; a long press right after a tap may be taken by the OS menu). |
 | Double tap | Exit confirmation dialog. |
 
@@ -192,7 +202,8 @@ header position keeps its own long-standing key
 the calendar preview are Controls, Display, then Language (0.6.34 order;
 this supersedes the 0.6.31 placement of Language directly below the
 preview). The glasses menu order is Scroll Lock, Week Starts On,
-Language.
+Language, Test (0.6.39; plugin-only pretend-today view, not
+saved).
 
 | Setting | Values | Applies to |
 |---|---|---|
@@ -386,7 +397,7 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=3&appVersion=0.6.38&language=en|ja&weekStart=0|1|6
+    ?api=3&appVersion=0.6.39&language=en|ja&weekStart=0|1|6
     &timeZone=America/New_York
 ```
 
@@ -501,7 +512,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.38 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.39 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:

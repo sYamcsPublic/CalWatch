@@ -70,6 +70,8 @@ import { initPhoneUi } from './phone-ui'
 import {
   DEFAULT_SETTINGS,
   SETTINGS_STORAGE_KEY,
+  TEST_TODAY,
+  TEST_TODAY_DOW,
   APP_VERSION,
   BACKEND_API_VERSION,
   WIDGET_API_KEY,
@@ -105,7 +107,15 @@ const ID_HEADER = 1
 
 type YearMonth = { year: number; month: number }
 
+// テスト表示（0.6.39）: グラスメニューの末尾「テスト」で切り替える。
+// プラグインの今日を2027年1月22日（金）として描画し、二桁日付の
+// 今日マーカーを実機で確認できるようにする。状態は保存せず、
+// アプリを終了すれば通常に戻る。ウィジェットとバックエンド応答には
+// 影響しない（設定JSON・ミラーキーには書かない）。
+let testMode = false
+
 function getToday(): { year: number; month: number; day: number } {
+  if (testMode) return { ...TEST_TODAY }
   // 選択中タイムゾーン（auto はスマホのシステム設定）の「今日」。
   const now = getZonedNowParts(resolveTimeZone(settings))
   return { year: now.year, month: now.month, day: now.day }
@@ -235,10 +245,12 @@ const MENU_ITEM_SCROLL_LOCK = 1
 const MENU_ITEM_LANGUAGE = 2
 const MENU_ITEM_WEEK_START = 3
 // 旧 MENU_ITEM_RICH_CALENDAR = 4 は0.6.34の切替廃止で削除。
+const MENU_ITEM_TEST = 5
 
 function buildMenuObject(): MenuContainerProperty {
-  const labels = menuItemLabels(settings)
-  // 並びはスクロール操作・週開始・言語（0.6.34整理）。
+  const labels = menuItemLabels(settings, testMode)
+  // 並びはスクロール操作・週開始・言語（0.6.34整理）の後に
+  // テスト（0.6.39）。既存項目の順序・手癖は変えない。
   return new MenuContainerProperty({
     menuItems: [
       new MenuItemProperty({
@@ -253,6 +265,10 @@ function buildMenuObject(): MenuContainerProperty {
         itemID: MENU_ITEM_LANGUAGE,
         itemName: labels.language,
       }),
+      new MenuItemProperty({
+        itemID: MENU_ITEM_TEST,
+        itemName: labels.test,
+      }),
     ],
   })
 }
@@ -263,7 +279,18 @@ function buildMenuObject(): MenuContainerProperty {
 const HEADER_POSITION_STORAGE_KEY = 'calwatch.headerPositionIndex'
 
 function headerText(): string {
-  const now = getZonedNowParts(resolveTimeZone(settings))
+  const realNow = getZonedNowParts(resolveTimeZone(settings))
+  // テスト表示中は日付だけを2027年1月22日（金）に置き換え、
+  // 時刻は実時刻のまま出す（時計として読めるようにするため）。
+  const now = testMode
+    ? {
+        ...realNow,
+        year: TEST_TODAY.year,
+        month: TEST_TODAY.month,
+        day: TEST_TODAY.day,
+        dow: TEST_TODAY_DOW,
+      }
+    : realNow
   // 言語で表現が変わる（en: Sat, 3 Apr 2027 07:03:08 /
   // ja: 2027/4/3(土)7:03:08）。中央寄せは日付を実幅、時刻を平均幅で
   // 計算するため、秒・分が変わっても開始位置は動かない
@@ -863,6 +890,15 @@ bridge.onEvenHubEvent((event) => {
       settings = { ...settings, weekStart: nextWeekStart(settings.weekStart) }
       void saveSettings()
       phoneUi.updateSettings(settings)
+      void rebuildCurrent()
+    } else if (menuItemClickEvent.itemID === MENU_ITEM_TEST) {
+      // テスト表示の往復（0.6.39）。保存はしない。入るときも
+      // 戻るときも、その「今日」の月を表示し、ヘッダーのみ表示
+      // 中だった場合はカレンダー表示へ戻してマーカーを見せる。
+      testMode = !testMode
+      headerOnly = false
+      today = getToday()
+      current = { year: today.year, month: today.month }
       void rebuildCurrent()
     }
     return

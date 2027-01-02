@@ -10,6 +10,8 @@ import test from 'node:test'
 import {
   DEFAULT_SETTINGS,
   MONTH_EN,
+  TEST_TODAY,
+  TEST_TODAY_DOW,
   WEEKDAY_EN,
   WEEKDAY_JA,
   centerDateLine,
@@ -72,6 +74,8 @@ test('language setting; rich always on, phone sections reordered', () => {
   const menu = main.slice(main.indexOf('function buildMenuObject'), main.indexOf('// ヘッダのみ表示の配置位置は保存し'))
   assert.ok(menu.indexOf('labels.scrollLock') < menu.indexOf('labels.weekStart'))
   assert.ok(menu.indexOf('labels.weekStart') < menu.indexOf('labels.language'))
+  // Test item goes last (0.6.39); existing order unchanged.
+  assert.ok(menu.indexOf('labels.language') < menu.indexOf('labels.test'))
   assert.ok(!main.includes('MENU_ITEM_RICH_CALENDAR = 4') || main.includes('旧 MENU_ITEM_RICH_CALENDAR'))
   assert.ok(!menu.includes('rich'))
   // No user-visible Date Format setting remains.
@@ -145,6 +149,11 @@ test('glasses menu labels follow the language and fit 32 bytes', () => {
   assert.equal(en.scrollLock, 'Lock Scroll')
   assert.equal(en.language, 'Language: 日本語')
   assert.equal(en.weekStart, 'Week: Mon')
+  assert.equal(en.test, 'Test: Jan 22')
+  assert.equal(
+    menuItemLabels({ ...DEFAULT_SETTINGS, language: 'en' }, true).test,
+    'Test: Back to today'
+  )
   assert.ok(!('richCalendar' in en))
   const ja = menuItemLabels({
     ...DEFAULT_SETTINGS,
@@ -155,13 +164,21 @@ test('glasses menu labels follow the language and fit 32 bytes', () => {
   assert.equal(ja.scrollLock, 'スクロール解除')
   assert.equal(ja.language, '言語：English')
   assert.equal(ja.weekStart, '週開始：土曜')
+  assert.equal(ja.test, 'テスト：1月22日')
+  assert.equal(
+    menuItemLabels({ ...DEFAULT_SETTINGS, language: 'ja' }, true).test,
+    'テスト：今日に戻す'
+  )
   assert.ok(!('richCalendar' in ja))
   for (const settings of [
     { ...DEFAULT_SETTINGS, language: 'en' },
     { ...DEFAULT_SETTINGS, language: 'ja' },
     { ...DEFAULT_SETTINGS, language: 'ja', scrollLocked: true, weekStart: 6 },
   ]) {
-    for (const label of Object.values(menuItemLabels(settings))) {
+    for (const label of [
+      ...Object.values(menuItemLabels(settings)),
+      ...Object.values(menuItemLabels(settings, true)),
+    ]) {
       assert.ok(
         new TextEncoder().encode(label).length <= 32,
         `${label} exceeds 32 bytes`
@@ -343,7 +360,7 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
     for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
       const { data, bytes } = await fetchCalendar(
-        `year=2026&month=12&api=3&appVersion=0.6.38&language=${language}${richParam}&timeZone=Asia/Tokyo`
+        `year=2026&month=12&api=3&appVersion=0.6.39&language=${language}${richParam}&timeZone=Asia/Tokyo`
       )
       assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
       assert.ok(
@@ -871,7 +888,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.38'])
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.39'])
   // Rich toggle removed (0.6.34): no rich config or query. The app
   // still mirrors the legacy key as '1' for the previous widget.
   assert.ok(!('rich' in manifest.config))
@@ -887,7 +904,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   // calendar as live data instead of the month line alone. Live
   // data replaces it on the first fetch.
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.38')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.39')
   assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -1046,7 +1063,7 @@ test('widget preview defaultData matches the live rich rendering', async () => {
   // headerExpanded carries the real current time, so only its
   // fixed sample value is pinned, in the manifest test above.)
   const live = await fetchCalendar(
-    'year=2026&month=12&api=3&appVersion=0.6.38&language=en&weekStart=0&timeZone=Asia/Tokyo'
+    'year=2026&month=12&api=3&appVersion=0.6.39&language=en&weekStart=0&timeZone=Asia/Tokyo'
   )
   assert.deepEqual(Object.keys(preview), Object.keys(live.data))
   assert.equal(preview.header, live.data.header)
@@ -1060,11 +1077,48 @@ test('widget preview defaultData matches the live rich rendering', async () => {
   assert.ok(live.bytes < 256 * 1024, `live response ${live.bytes} bytes`)
 })
 
+test('plugin test view: pretend today is 2027-01-22 (0.6.39)', () => {
+  // The glasses-menu Test item switches only the plugin to
+  // Friday 22 Jan 2027 so the two-digit today marker can be
+  // checked on device. State is session-only (not saved), the
+  // clock keeps the real time, and the widget/backend are
+  // untouched.
+  assert.deepEqual({ ...TEST_TODAY }, { year: 2027, month: 1, day: 22 })
+  assert.equal(TEST_TODAY_DOW, 5)
+  assert.equal(
+    new Date(TEST_TODAY.year, TEST_TODAY.month - 1, TEST_TODAY.day).getDay(),
+    TEST_TODAY_DOW
+  )
+  // Header date line in test view: 22 Jan date, real clock.
+  const parts = { ...TEST_TODAY, dow: TEST_TODAY_DOW, hour: 14, minute: 32, second: 5 }
+  assert.equal(formatDateLine(parts, 'en', true), 'Fri, 22 Jan 2027 14:32:05')
+  assert.equal(formatDateLine(parts, 'ja', true), '2027/1/22(金)14:32:05')
+  assert.equal(formatMonthLine(TEST_TODAY.year, TEST_TODAY.month, 'en'), 'Jan 2027')
+  assert.equal(formatMonthLine(TEST_TODAY.year, TEST_TODAY.month, 'ja'), '令和9年1月')
+  // Wiring: starts off, getToday/header follow the flag, the menu
+  // handler toggles both ways without saving, and settings
+  // storage never carries the flag.
+  const main = readText('../src/main.ts')
+  assert.ok(main.includes('let testMode = false'))
+  assert.ok(main.includes('if (testMode) return { ...TEST_TODAY }'))
+  assert.ok(main.includes('dow: TEST_TODAY_DOW'))
+  const handler = main.slice(
+    main.indexOf('MENU_ITEM_TEST) {'),
+    main.indexOf('return\n  }\n\n  const textEvent')
+  )
+  assert.ok(handler.includes('testMode = !testMode'))
+  assert.ok(handler.includes('today = getToday()'))
+  assert.ok(handler.includes('current = { year: today.year, month: today.month }'))
+  assert.ok(!handler.includes('saveSettings'))
+  assert.ok(!serializeSettings(DEFAULT_SETTINGS).includes('test'))
+  assert.ok(!('testMode' in parseSettings('{"testMode":true}')))
+})
+
 test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.38')
+  assert.equal(app.version, '0.6.39')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)

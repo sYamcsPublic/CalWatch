@@ -99,7 +99,7 @@ export const WIDGET_RICH_KEY = 'calwatch.widget.richCalendar'
  */
 export const BACKEND_API_VERSION = '3'
 /** 診断用の併送。バックエンドのロジック切替には使わない。 */
-export const APP_VERSION = '0.6.38'
+export const APP_VERSION = '0.6.39'
 
 /**
  * スマホのシステム設定のタイムゾーン（IANA名、例: Asia/Tokyo、
@@ -405,10 +405,14 @@ export function formatDateExample(
  * 文言は現在の言語で出す。言語切替だけは切り替え先の言語名を
  * その言語自身の表記で出す（読めない言語から戻れるように）。
  */
-export function menuItemLabels(settings: CalWatchSettings): {
+export function menuItemLabels(
+  settings: CalWatchSettings,
+  testMode = false
+): {
   scrollLock: string
   language: string
   weekStart: string
+  test: string
 } {
   const nextWeek = nextWeekStart(settings.weekStart)
   if (settings.language === 'ja') {
@@ -418,6 +422,9 @@ export function menuItemLabels(settings: CalWatchSettings): {
         : 'スクロール固定',
       language: '言語：English',
       weekStart: `週開始：${WEEKDAY_JA[nextWeek]}曜`,
+      // テスト表示（0.6.39）: 切り替え先を示す。テスト中は
+      // 今日へ戻す項目になるため、誤って入っても同じ場所から戻せる。
+      test: testMode ? 'テスト：今日に戻す' : 'テスト：1月22日',
     }
   }
   const WEEK_START_SHORT: Record<WeekStart, string> = {
@@ -429,8 +436,20 @@ export function menuItemLabels(settings: CalWatchSettings): {
     scrollLock: settings.scrollLocked ? 'Unlock Scroll' : 'Lock Scroll',
     language: 'Language: 日本語',
     weekStart: `Week: ${WEEK_START_SHORT[nextWeek]}`,
+    test: testMode ? 'Test: Back to today' : 'Test: Jan 22',
   }
 }
+
+/**
+ * テスト表示（0.6.39）: グラスメニューの「テスト」で、プラグインの
+ * 今日を2027年1月22日（金）として描画する。二桁日付の今日マーカーを
+ * 実機で確認するためのもので、状態は保存せずアプリ終了で通常に戻る。
+ * ウィジェット（カード・全画面）とバックエンド応答には影響しない。
+ * 時刻は実時刻のまま、日付だけを1月22日に置き換える。
+ */
+export const TEST_TODAY = { year: 2027, month: 1, day: 22 } as const
+/** 2027年1月22日の曜日（0=日曜、金曜=5）。 */
+export const TEST_TODAY_DOW = 5
 
 /**
  * 日付行・年月行の実幅見積もり（中央寄せ・右寄せ共通）。
