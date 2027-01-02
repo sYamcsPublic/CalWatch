@@ -139,7 +139,7 @@
     },
     "config": {
       "api": "3",
-      "appVersion": "0.6.40",
+      "appVersion": "0.6.41",
       "language": "en",
       "weekStart": "0",
       "timeZone": "Asia/Tokyo",
@@ -166,7 +166,7 @@
       },
       "required": false,
       "enum": [
-        "0.6.40"
+        "0.6.41"
       ]
     },
     "language": {

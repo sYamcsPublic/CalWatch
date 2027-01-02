@@ -74,8 +74,18 @@ test('language setting; rich always on, phone sections reordered', () => {
   const menu = main.slice(main.indexOf('function buildMenuObject'), main.indexOf('// ヘッダのみ表示の配置位置は保存し'))
   assert.ok(menu.indexOf('labels.scrollLock') < menu.indexOf('labels.weekStart'))
   assert.ok(menu.indexOf('labels.weekStart') < menu.indexOf('labels.language'))
-  // Test item goes last (0.6.39); existing order unchanged.
-  assert.ok(menu.indexOf('labels.language') < menu.indexOf('labels.test'))
+  // Test item (0.6.39) is commented out since 0.6.41: it must not
+  // appear as an active menu item, but the commented code and the
+  // test logic stay for future re-enabling.
+  const activeMenu = menu
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n')
+  assert.ok(!activeMenu.includes('labels.test'))
+  assert.ok(!activeMenu.includes('MENU_ITEM_TEST'))
+  assert.ok(menu.includes('//   itemName: labels.test,'))
+  assert.ok(main.includes('MENU_ITEM_TEST = 5'))
+  assert.ok(main.includes('setTestMode(!testMode)'))
   assert.ok(!main.includes('MENU_ITEM_RICH_CALENDAR = 4') || main.includes('旧 MENU_ITEM_RICH_CALENDAR'))
   assert.ok(!menu.includes('rich'))
   // No user-visible Date Format setting remains.
@@ -360,7 +370,7 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
     for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
       const { data, bytes } = await fetchCalendar(
-        `year=2026&month=12&api=3&appVersion=0.6.40&language=${language}${richParam}&timeZone=Asia/Tokyo`
+        `year=2026&month=12&api=3&appVersion=0.6.41&language=${language}${richParam}&timeZone=Asia/Tokyo`
       )
       assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
       assert.ok(
@@ -911,7 +921,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   assert.equal(manifest.config.test.required, false)
   assert.equal(manifest.data.request.query.test.from, 'config.test')
   assert.equal(manifest.defaultData.config.test, '0')
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.40'])
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.41'])
   // Rich toggle removed (0.6.34): no rich config or query. The app
   // still mirrors the legacy key as '1' for the previous widget.
   assert.ok(!('rich' in manifest.config))
@@ -928,7 +938,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   // calendar as live data instead of the month line alone. Live
   // data replaces it on the first fetch.
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.40')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.41')
   assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -1087,7 +1097,7 @@ test('widget preview defaultData matches the live rich rendering', async () => {
   // headerExpanded carries the real current time, so only its
   // fixed sample value is pinned, in the manifest test above.)
   const live = await fetchCalendar(
-    'year=2026&month=12&api=3&appVersion=0.6.40&language=en&weekStart=0&timeZone=Asia/Tokyo'
+    'year=2026&month=12&api=3&appVersion=0.6.41&language=en&weekStart=0&timeZone=Asia/Tokyo'
   )
   assert.deepEqual(Object.keys(preview), Object.keys(live.data))
   assert.equal(preview.header, live.data.header)
@@ -1159,7 +1169,7 @@ test('test view: pretend today is 2027-01-22, plugin and widget (0.6.40)', async
   // date line, and tiles all follow 22 Jan 2027; the clock keeps
   // the real time (only the date part is pinned here).
   const testEn = await fetchCalendar(
-    'api=3&appVersion=0.6.40&language=en&weekStart=0&timeZone=Asia/Tokyo&test=1'
+    'api=3&appVersion=0.6.41&language=en&weekStart=0&timeZone=Asia/Tokyo&test=1'
   )
   assert.equal(testEn.data.header.trim(), 'Jan 2027')
   assert.equal(testEn.data.ecol3.trim(), 'Jan 2027')
@@ -1227,7 +1237,7 @@ test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.40')
+  assert.equal(app.version, '0.6.41')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)

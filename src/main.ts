@@ -108,8 +108,10 @@ const ID_HEADER = 1
 
 type YearMonth = { year: number; month: number }
 
-// テスト表示（0.6.39、0.6.40でウィジェットへ拡張）: グラスメニュー
-// 末尾「テスト」とスマホ側画面の切替で連動する。プラグインと
+// テスト表示（0.6.39、0.6.40でウィジェットへ拡張）: スマホ側画面の
+// 切替で連動する（グラスメニュー項目は0.6.41でコメントアウト。
+// ロジックは残してあるため、buildMenuObject のコメントを外せば
+// グラスメニューからも切り替えられる）。プラグインと
 // ウィジェット（カード・全画面）の今日を2027年1月22日（金）として
 // 描画し、二桁日付の今日マーカーを実機で確認できるようにする。
 // ウィジェットへはミラーキー（test=1宣言）で伝え、宣言した
@@ -253,8 +255,11 @@ const MENU_ITEM_TEST = 5
 
 function buildMenuObject(): MenuContainerProperty {
   const labels = menuItemLabels(settings, testMode)
-  // 並びはスクロール操作・週開始・言語（0.6.34整理）の後に
-  // テスト（0.6.39）。既存項目の順序・手癖は変えない。
+  // 並びはスクロール操作・週開始・言語（0.6.34整理）。
+  // テスト項目（0.6.39）は0.6.41でコメントアウトした。将来また
+  // 実機テストをするときは、下のコメントを外すだけで再有効化
+  // できる（MENU_ITEM_TEST のハンドラとテストロジックは残置）。
+  // 既存項目の順序・手癖は変えない。
   return new MenuContainerProperty({
     menuItems: [
       new MenuItemProperty({
@@ -269,10 +274,10 @@ function buildMenuObject(): MenuContainerProperty {
         itemID: MENU_ITEM_LANGUAGE,
         itemName: labels.language,
       }),
-      new MenuItemProperty({
-        itemID: MENU_ITEM_TEST,
-        itemName: labels.test,
-      }),
+      // new MenuItemProperty({
+      //   itemID: MENU_ITEM_TEST,
+      //   itemName: labels.test,
+      // }),
     ],
   })
 }
@@ -425,8 +430,8 @@ const bridge = await waitForEvenAppBridge()
 let today = getToday()
 let current: YearMonth = { year: today.year, month: today.month }
 
-// テスト表示の切替（0.6.40）。グラスメニューとスマホ側画面の
-// 両方からここを通り、プラグイン表示・スマホ側プレビュー・
+// テスト表示の切替（0.6.40）。スマホ側画面からここを通り
+// （グラスメニュー項目は0.6.41でコメントアウト）、プラグイン表示・スマホ側プレビュー・
 // ウィジェット用ミラーをそろえる。入るときも戻るときも、その
 // 「今日」の月を表示し、ヘッダーのみ表示中だった場合は
 // カレンダー表示へ戻してマーカーを見せる。
