@@ -47,30 +47,33 @@ const APR_3_2027 = {
   year: 2027, month: 4, day: 3, dow: 6, hour: 7, minute: 3, second: 8,
 }
 
-test('language is the top-level setting; rich defaults off', () => {
+test('language setting; rich always on, phone sections reordered', () => {
   assert.equal(DEFAULT_SETTINGS.language, 'en')
-  assert.equal(DEFAULT_SETTINGS.richCalendar, false)
-  // Language section sits directly below the calendar preview on the
-  // phone (0.6.31 device-feedback fix; it was first in 0.6.30).
+  // Rich toggle removed in 0.6.34: no setting field, no phone row,
+  // no glasses menu item.
+  assert.ok(!('richCalendar' in DEFAULT_SETTINGS))
   const phone = readText('../src/phone-ui.ts')
+  assert.ok(!phone.includes('richRow'))
+  assert.ok(!phone.includes('onRichCalendarChange'))
+  // Phone sections below the calendar preview: Controls, Display,
+  // Language (0.6.34 order; supersedes the 0.6.31 language-directly-
+  // below-preview placement).
   const appendOrder = phone.slice(phone.indexOf('main.append('))
-  assert.ok(appendOrder.indexOf('calendarSection') > -1)
-  assert.ok(
-    appendOrder.indexOf('calendarSection') <
-      appendOrder.indexOf('languageSection')
-  )
-  assert.ok(
-    appendOrder.indexOf('languageSection') <
-      appendOrder.indexOf('displaySection')
-  )
-  // Rich toggle sits above Header Position in Display Settings
-  // (0.6.32 device-feedback fix).
-  assert.ok(phone.indexOf('richRow') < phone.indexOf('positionLabel'))
-  assert.ok(phone.indexOf('displayCard.append(richRow)') > -1)
-  assert.ok(
-    phone.indexOf('displayCard.append(richRow)') <
-      phone.indexOf('displayCard.append(positionLabel')
-  )
+  const order = ['calendarSection', 'controlSection', 'displaySection', 'languageSection', 'helpSection']
+  for (let i = 0; i + 1 < order.length; i++) {
+    assert.ok(appendOrder.indexOf(order[i]) > -1, order[i])
+    assert.ok(
+      appendOrder.indexOf(order[i]) < appendOrder.indexOf(order[i + 1]),
+      `${order[i]} before ${order[i + 1]}`
+    )
+  }
+  // Glasses menu order: Scroll Lock, Week Starts On, Language.
+  const main = readText('../src/main.ts')
+  const menu = main.slice(main.indexOf('function buildMenuObject'), main.indexOf('// ヘッダのみ表示の配置位置は保存し'))
+  assert.ok(menu.indexOf('labels.scrollLock') < menu.indexOf('labels.weekStart'))
+  assert.ok(menu.indexOf('labels.weekStart') < menu.indexOf('labels.language'))
+  assert.ok(!main.includes('MENU_ITEM_RICH_CALENDAR = 4') || main.includes('旧 MENU_ITEM_RICH_CALENDAR'))
+  assert.ok(!menu.includes('rich'))
   // No user-visible Date Format setting remains.
   for (const source of [phone, readText('../src/main.ts')]) {
     assert.ok(!source.includes("'Date Format"))
@@ -91,11 +94,21 @@ test('old dateFormat values migrate and never break parsing', () => {
   assert.deepEqual(parseSettings('not json'), DEFAULT_SETTINGS)
   assert.deepEqual(parseSettings(''), DEFAULT_SETTINGS)
   assert.equal(parseSettings('{"language":"fr"}').language, 'en')
-  assert.equal(parseSettings('{"richCalendar":"yes"}').richCalendar, false)
-  assert.equal(parseSettings('{"richCalendar":true}').richCalendar, true)
-  // Serializing drops the legacy field.
+  // Legacy richCalendar (toggle removed in 0.6.34) is ignored and
+  // never breaks parsing, whatever its value.
+  for (const raw of ['{"richCalendar":true}', '{"richCalendar":false}', '{"richCalendar":"yes"}']) {
+    const parsed = parseSettings(raw)
+    assert.ok(!('richCalendar' in parsed), raw)
+    assert.equal(parsed.language, 'en')
+  }
+  assert.equal(
+    parseSettings('{"language":"ja","richCalendar":false,"weekStart":1}').weekStart,
+    1
+  )
+  // Serializing drops the legacy fields.
   const saved = serializeSettings({ ...DEFAULT_SETTINGS, language: 'ja' })
   assert.ok(!saved.includes('dateFormat'))
+  assert.ok(!saved.includes('richCalendar'))
   assert.equal(parseSettings(saved).language, 'ja')
 })
 
@@ -132,22 +145,21 @@ test('glasses menu labels follow the language and fit 32 bytes', () => {
   assert.equal(en.scrollLock, 'Lock Scroll')
   assert.equal(en.language, 'Language: 日本語')
   assert.equal(en.weekStart, 'Week: Mon')
-  assert.equal(en.richCalendar, 'Rich: On')
+  assert.ok(!('richCalendar' in en))
   const ja = menuItemLabels({
     ...DEFAULT_SETTINGS,
     language: 'ja',
     scrollLocked: true,
-    richCalendar: true,
     weekStart: 1,
   })
   assert.equal(ja.scrollLock, 'スクロール解除')
   assert.equal(ja.language, '言語：English')
   assert.equal(ja.weekStart, '週開始：土曜')
-  assert.equal(ja.richCalendar, 'リッチ：オフ')
+  assert.ok(!('richCalendar' in ja))
   for (const settings of [
     { ...DEFAULT_SETTINGS, language: 'en' },
     { ...DEFAULT_SETTINGS, language: 'ja' },
-    { ...DEFAULT_SETTINGS, language: 'ja', scrollLocked: true, richCalendar: true, weekStart: 6 },
+    { ...DEFAULT_SETTINGS, language: 'ja', scrollLocked: true, weekStart: 6 },
   ]) {
     for (const label of Object.values(menuItemLabels(settings))) {
       assert.ok(
@@ -266,72 +278,56 @@ test('backend version negotiation: api=2 declares the new expressions', async ()
   // Unknown future api values clamp to the newest known contract (api=3).
   const future = await fetchCalendar('year=2026&month=12&api=99&language=en&timeZone=Asia/Tokyo')
   assert.equal(future.data.header.trim(), 'Dec 2026')
-  // Clamped to api=3 with rich undeclared: plain, no image fields
-  // at all (0.6.33; missing image values clear the previous image).
-  assert.ok(!('rich0' in future.data))
+  // Clamped to api=3: the 0.6.34 rich-always expression (month
+  // text plus image tiles), rich parameter or not.
+  assert.ok('rich0' in future.data)
+  assert.equal(future.data.ecol3.trim(), 'Dec 2026')
   // Invalid values fall back safely, never error.
   const invalid = await fetchCalendar('api=2&language=fr&weekStart=9&timeZone=Nope')
   assert.match(invalid.data.header.trim(), /^[A-Z][a-z]{2} \d{4}$/)
 })
 
-test('widget response sizes: plain (no image fields) and rich, both under 256KB', async () => {
-  for (const language of ['en', 'ja']) {
-    const { bytes } = await fetchCalendar(
-      `year=2026&month=12&api=3&language=${language}&weekStart=6&rich=0&timeZone=America/New_York`
-    )
-    // Measured 0.6.33 plain (api=3, rich off): about 1.2KB. The
-    // image fields are omitted entirely so the App clears any
-    // previous image (official docs). Empty strings (0.6.31) and
-    // transparent tiles (0.6.32; transparency is treated as black,
-    // and the black pixels overwrote the text) both left an opaque
-    // cover over the middle text columns on device.
-    assert.ok(bytes < 256 * 1024, `${language} response ${bytes} bytes`)
-    assert.ok(bytes > 500 && bytes < 3000, `${language} response ${bytes} bytes`)
+test('widget response size: api=3 rich-always under 256KB, month as text', async () => {
+  // api=3 always returns the image tiles (0.6.34 unification),
+  // whatever the legacy rich parameter says. Measured Dec 2026:
+  // 54,669 bytes English, 54,676 Japanese (four 10,168-byte tiles,
+  // 54,240 base64 characters, plus the month text fields).
+  for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
+    for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
+      const { data, bytes } = await fetchCalendar(
+        `year=2026&month=12&api=3&appVersion=0.6.34&language=${language}${richParam}&timeZone=Asia/Tokyo`
+      )
+      assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
+      assert.ok(
+        bytes > 50000 && bytes < 60000,
+        `${language}${richParam} response ${bytes} bytes, expected about 54.7KB`
+      )
+      // Month line is plain text above the image: card header and
+      // expanded ecol3 first line, language-conformant.
+      assert.equal(data.header.trim(), month)
+      assert.equal(data.ecol3.trim(), month)
+      assert.ok(!data.ecol3.includes('\n'))
+      // Calendar columns are emptied; expanded date line stays text.
+      assert.equal(data.col0, '')
+      assert.equal(data.ecol0, '')
+      for (let i = 0; i < 4; i++) {
+        const png = Buffer.from(data[`rich${i}`], 'base64')
+        assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
+        const view = new DataView(png.buffer, png.byteOffset)
+        assert.equal(view.getUint32(16), 100)
+        assert.equal(view.getUint32(20), 100)
+      }
+    }
   }
-  // Rich on: four 100x100 stored-DEFLATE PNG tiles, base64, shared by
-  // card and expanded through one binding. Measured 0.6.31:
-  // 54,605 bytes total for Dec 2026 English (headerExpanded time
-  // padding can move it by a few bytes). Pin the measured scale.
-  const rich = await fetchCalendar(
-    'year=2026&month=12&api=3&appVersion=0.6.33&language=en&rich=1&timeZone=Asia/Tokyo'
+  const en = await fetchCalendar(
+    'year=2026&month=12&api=3&language=en&timeZone=Asia/Tokyo'
   )
-  assert.ok(rich.bytes < 256 * 1024, `rich response ${rich.bytes} bytes`)
-  assert.ok(
-    rich.bytes > 50000 && rich.bytes < 60000,
-    `rich response ${rich.bytes} bytes, expected about 54.6KB`
+  assert.match(en.data.headerExpanded.trim(), /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d+ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}$/)
+  const ja = await fetchCalendar(
+    'year=2027&month=4&api=3&language=ja&timeZone=Asia/Tokyo'
   )
-  for (let i = 0; i < 4; i++) {
-    const png = Buffer.from(rich.data[`rich${i}`], 'base64')
-    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
-    const view = new DataView(png.buffer, png.byteOffset)
-    assert.equal(view.getUint32(16), 100)
-    assert.equal(view.getUint32(20), 100)
-  }
-  // Rich on empties the calendar text; only the expanded date line
-  // stays as text (the month line is inside the image).
-  assert.equal(rich.data.header, '')
-  assert.equal(rich.data.col0, '')
-  assert.equal(rich.data.ecol3, '')
-  assert.match(rich.data.headerExpanded.trim(), /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d+ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}$/)
-  // Rich off keeps the plain text and omits the image fields
-  // entirely (0.6.33): the official docs say missing live image
-  // values clear the previous image, while empty strings (0.6.31)
-  // and transparent tiles (0.6.32; transparency is treated as
-  // black and overwrote the text) both left a cover on device.
-  const plain = await fetchCalendar(
-    'year=2026&month=12&api=3&language=en&rich=0&timeZone=Asia/Tokyo'
-  )
-  assert.equal(plain.data.header.trim(), 'Dec 2026')
-  assert.ok(plain.data.col0.startsWith(' Sun'))
-  for (let i = 0; i < 4; i++) {
-    assert.ok(!(`rich${i}` in plain.data), `rich${i} must be omitted`)
-  }
-  // Invalid rich values stay plain without image fields, never error.
-  const invalidRich = await fetchCalendar(
-    'year=2026&month=12&api=3&language=en&rich=yes&timeZone=Asia/Tokyo'
-  )
-  assert.ok(!('rich0' in invalidRich.data))
-  assert.equal(invalidRich.data.header.trim(), 'Dec 2026')
+  assert.equal(ja.data.header.trim(), '令和9年4月')
+  assert.equal(ja.data.ecol3.trim(), '令和9年4月')
 })
 
 test('local backend server returns the same language data', async () => {
@@ -356,10 +352,11 @@ test('local backend server returns the same language data', async () => {
     assert.equal(data.header.trim(), '令和9年4月')
     // The local server generates the same rich widget image.
     const richResponse = await fetch(
-      `http://127.0.0.1:${port}/calendar?year=2027&month=4&api=3&language=ja&rich=1&timeZone=Asia/Tokyo`
+      `http://127.0.0.1:${port}/calendar?year=2027&month=4&api=3&language=ja&timeZone=Asia/Tokyo`
     )
     const richData = await richResponse.json()
-    assert.equal(richData.header, '')
+    assert.equal(richData.header.trim(), '令和9年4月')
+    assert.equal(richData.ecol3.trim(), '令和9年4月')
     assert.equal(Buffer.from(richData.rich0, 'base64').length, 10168)
   } finally {
     child.kill()
@@ -422,7 +419,6 @@ test('rich calendar tiles fit plugin image limits and decode as PNG', () => {
     year: 2027, month: 4,
     today: { year: 2027, month: 4, day: 3 },
     language: 'en', weekStart: 0,
-    monthLine: 'Apr 2027',
     weekdayLabels: WEEKDAY_EN,
   })
   for (let i = 0; i < 4; i++) {
@@ -460,18 +456,19 @@ test('rich framebuffer: rounded-rect today in cell, no rules, dimmed weekends', 
   // gone; a point on the old rule away from glyphs stays black.
   assert.equal(en[58 * RICH_CANVAS.width + 10], 0)
   assert.equal(en[100 * RICH_CANVAS.width + 46], 0)
-  // Widget canvas: rounded rect also stays inside its ~28.6x25 cell
-  // (0.6.32 metrics: first row top 48, row height 25, day digits
-  // 20px) and there are no rules there either.
+  // Widget canvas: rounded rect also stays inside its ~28.6x27 cell
+  // (0.6.34 metrics: month line moved to plain text, weekday
+  // baseline 22, first row top 35, row height 27, day digits 20px)
+  // and there are no rules there either. No month ink in the image:
+  // the top strip above the weekday row stays black.
   const widget = renderRichWidgetFramebuffer({ ...input, language: 'en' })
   assert.equal(widget.length, 200 * 200)
-  assert.equal(widget[45 * 200 + 5], 0)
-  const widgetRing = widget[(48 + 12) * 200 + Math.round(6 * (200 / 7) + 1)]
+  assert.ok(widget.subarray(0, 200 * 5).every((v) => v === 0))
+  const widgetRing = widget[(35 + 13) * 200 + Math.round(6 * (200 / 7) + 1)]
   assert.ok(widgetRing > 100, `widget box edge ink ${widgetRing}`)
-  // Thinner font: widget atlas is Noto Sans Regular (0.6.31, not
-  // SemiBold); the plugin gets its own Light atlas (0.6.33, plugin
-  // digits looked too large/bold while the widget looked right).
-  // Pin the digit glyph boxes and the generation script.
+  // Thinner font: both plugin and widget use the Light atlas since
+  // 0.6.34 (widget was Regular in 0.6.31-0.6.33; the Regular atlas
+  // files stay for revert). Pin the digit glyph boxes and script.
   assert.equal(RICH_FONT_ATLAS['0'].w, 35)
   assert.equal(RICH_FONT_ATLAS_LIGHT['0'].w, 34)
   const atlasScript = readText('../scripts/generate-rich-font-atlas.py')
@@ -482,14 +479,19 @@ test('rich framebuffer: rounded-rect today in cell, no rules, dimmed weekends', 
   assert.ok(atlasData.includes('Noto Sans Regular'))
   const lightAtlasData = readText('../src/rich-font-atlas-light-data.ts')
   assert.ok(lightAtlasData.includes('Noto Sans Light'))
-  // Plugin metrics are pinned in the source (0.6.33): day 20px,
-  // month 22px, weekday 17px; widget metrics stay day 20px on the
-  // 200x200 canvas with the Regular atlas.
+  // Metrics pinned in the source: plugin day 20px, month 22px,
+  // weekday 17px (0.6.33); widget day 20px, weekday baseline 22,
+  // first row top 35, row height 27 (0.6.34), Light atlas both.
   const richSource = readText('../src/rich-calendar.ts')
-  assert.ok(richSource.includes('atlas: RICH_FONT_ATLAS_LIGHT'))
+  assert.equal(richSource.split('atlas: RICH_FONT_ATLAS_LIGHT').length - 1, 2)
   assert.ok(richSource.includes('monthFontPx: 22'))
   assert.ok(richSource.includes('weekdayFontPx: 17'))
-  assert.ok(richSource.includes('dayFontPx: 20'))
+  assert.ok(richSource.includes('weekdayBaselineY: 22'))
+  assert.ok(richSource.includes('firstRowTop: 35'))
+  assert.ok(richSource.includes('rowHeight: 27'))
+  const backendRich = readText('../backend/rich-widget.mjs')
+  assert.ok(backendRich.includes("from './rich-font-atlas-light-data.mjs'"))
+  assert.ok(backendRich.includes('rowHeight: 27'))
   // Weekend ink is dimmer than weekday ink but still visible.
   const maxInColumn = (fb, columnIndex) => {
     let max = 0
@@ -529,7 +531,7 @@ test('rich framebuffer: rounded-rect today in cell, no rules, dimmed weekends', 
   assert.equal(new DataView(png.buffer, png.byteOffset).getUint32(16), 10)
 })
 
-test('widget manifest and layout: rich config, image containers, defaultData', () => {
+test('widget manifest and layout: no rich config, image containers, defaultData', () => {
   const manifest = readJson('../public/widget/manifest.json')
   assert.deepEqual(manifest.config.language.enum, ['en', 'ja'])
   assert.equal(
@@ -546,32 +548,27 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.33'])
-  // Rich on/off rides the config route too (api=3 contract).
-  assert.equal(manifest.data.request.query.rich.from, 'config.rich')
-  assert.equal(
-    manifest.config.rich.source.localStorage,
-    'calwatch.widget.richCalendar'
-  )
-  assert.deepEqual(manifest.config.rich.enum, ['0', '1'])
-  assert.equal(manifest.config.rich.required, false)
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.34'])
+  // Rich toggle removed (0.6.34): no rich config or query. The app
+  // still mirrors the legacy key as '1' for the previous widget.
+  assert.ok(!('rich' in manifest.config))
+  assert.ok(!('rich' in manifest.data.request.query))
   const main = readText('../src/main.ts')
   assert.ok(main.includes('WIDGET_API_KEY, BACKEND_API_VERSION'))
   assert.ok(main.includes('WIDGET_APP_VERSION_KEY, APP_VERSION'))
-  assert.ok(main.includes('WIDGET_RICH_KEY'))
+  assert.ok(main.includes("WIDGET_RICH_KEY, '1'"))
   assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
-  // defaultData is the plain sample (Dec 2026, today the 28th in
-  // brackets) with rich=0 and no image fields at all, matching the
-  // default-off experience (0.6.33; the 0.6.31 rich sample and the
-  // 0.6.32 transparent tiles both covered the plain text on
-  // device, transparency being treated as black).
+  // defaultData carries the month text (Dec 2026) and empty
+  // calendar columns with no image fields; live data replaces it
+  // on the first fetch (0.6.34 rich-always shape).
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.33')
-  assert.equal(manifest.defaultData.config.rich, '0')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.34')
+  assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
-  assert.ok(manifest.defaultData.response.col0.startsWith(' Sun'))
-  assert.ok(manifest.defaultData.response.col1.includes('[28]'))
+  assert.equal(manifest.defaultData.response.ecol3.trim(), 'Dec 2026')
+  assert.equal(manifest.defaultData.response.col0, '')
+  assert.equal(manifest.defaultData.response.ecol0, '')
   assert.equal(
     manifest.defaultData.response.headerExpanded.trim(),
     'Mon, 28 Dec 2026 16:24'
@@ -587,8 +584,8 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
   const layout = readJson('../public/widget/layout.json')
   const expectedImageX = { card: 76, expanded: 188 }
   for (const view of ['card', 'expanded']) {
-    // Plain text declaration unchanged (8 text) plus 4 image
-    // containers for rich mode: 12 total, the documented maximum
+    // Text declaration (8, incl. month text and the retained plain
+    // columns) plus 4 image containers: 12 total, the documented maximum
     // shape (8 text + 4 image). Names rich0-rich3 are shared across
     // views so both use the same binding and response fields.
     assert.equal(layout[view].containerTotalNum, 12)
@@ -603,13 +600,16 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
         image.xPosition,
         expectedImageX[view] + (index % 2) * 100
       )
-      assert.equal(image.yPosition, 44 + Math.floor(index / 2) * 100)
-      // Above every text container in zOrder value (0.6.33): with
-      // text at 0-7 and images at 8-11, plain text is in front if
-      // the widget renderer treats smaller zOrder as front (the
-      // 0.6.31/0.6.32 arrangement, images below text, still showed
-      // the image covering the text on device). Rich ON empties
-      // the calendar text, so this cannot hurt the rich view.
+      // Image sits below the month text (0.6.34): card header
+      // y=32, image y=60; expanded month y=46, image y=74.
+      assert.equal(
+        image.yPosition,
+        (view === 'card' ? 60 : 74) + Math.floor(index / 2) * 100
+      )
+      // Above every text container in zOrder value (0.6.33 hedge
+      // kept): text 0-7, images 8-11. The month text does not
+      // overlap the image area, and calendar columns are empty,
+      // so stacking cannot hurt either way.
       assert.ok(
         image.zOrderIndex >
           Math.max(...layout[view].textObject.map((t) => t.zOrderIndex))
@@ -645,30 +645,31 @@ test('widget manifest and layout: rich config, image containers, defaultData', (
       }
     }
   }
-  // Phone preview follows the rich design (weekend dimming,
+  // Phone preview always follows the rich design (weekend dimming,
   // rounded-rectangle today, not an ellipse).
   const phone = readText('../src/phone-ui.ts')
-  assert.ok(phone.includes("'phone-calendar rich'"))
+  assert.ok(phone.includes("parts.grid.className = 'phone-calendar rich'"))
   const css = readText('../src/phone.css')
   assert.ok(css.includes('.phone-calendar.rich .weekend'))
   const richTodayCss = css.slice(css.indexOf('.phone-calendar.rich .day.today'))
   assert.ok(richTodayCss.includes('border-radius: 8px'))
   assert.ok(!richTodayCss.includes('border-radius: 999px'))
   // Widget canvas ceiling: 4x100x100 in 2x2 bounds it to 200x200,
-  // centered in both views (card 352 wide, expanded 576, both 288
-  // tall), so there is no room to grow the canvas itself.
+  // centered horizontally in both views and placed below the
+  // month text (card y=60, expanded y=74; bottoms 260/274 of 288).
   assert.equal(RICH_WIDGET_CANVAS.width, 2 * 100)
   assert.equal(RICH_WIDGET_CANVAS.height, 2 * 100)
   assert.equal(RICH_WIDGET_CANVAS.cardX, (352 - 200) / 2)
   assert.equal(RICH_WIDGET_CANVAS.expandedX, (576 - 200) / 2)
-  assert.equal(RICH_WIDGET_CANVAS.y, (288 - 200) / 2)
+  assert.equal(RICH_WIDGET_CANVAS.cardY, 60)
+  assert.equal(RICH_WIDGET_CANVAS.expandedY, 74)
 })
 
 test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.33')
+  assert.equal(app.version, '0.6.34')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)
@@ -681,9 +682,12 @@ test('version carriers and listing text limits', () => {
   }
   assert.ok(app.description.includes('English'))
   assert.ok(app.description.includes('日本語'))
-  // Listing text says rich covers plugin and widget, off by default.
-  assert.ok(app.description.includes('plugin and widget calendars'))
-  assert.ok(app.description.includes('off by default'))
+  // Listing text says the calendar is an image with the dashboard
+  // month line as plain text; no toggle / off-by-default wording.
+  assert.ok(app.description.includes('drawn as an image'))
+  assert.ok(app.description.includes('month line stays as plain text'))
+  assert.ok(!app.description.includes('off by default'))
+  assert.ok(!app.description.includes('rich calendar on/off'))
   assert.ok(app.description.includes('rounded rectangle'))
   assert.ok(!app.description.includes('circled'))
 })

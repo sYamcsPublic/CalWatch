@@ -8,7 +8,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 76,
-        "yPosition": 44,
+        "yPosition": 60,
         "zOrderIndex": 8
       },
       {
@@ -17,7 +17,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 176,
-        "yPosition": 44,
+        "yPosition": 60,
         "zOrderIndex": 9
       },
       {
@@ -26,7 +26,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 76,
-        "yPosition": 144,
+        "yPosition": 160,
         "zOrderIndex": 10
       },
       {
@@ -35,7 +35,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 176,
-        "yPosition": 144,
+        "yPosition": 160,
         "zOrderIndex": 11
       }
     ],
@@ -131,7 +131,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 188,
-        "yPosition": 44,
+        "yPosition": 74,
         "zOrderIndex": 8
       },
       {
@@ -140,7 +140,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 288,
-        "yPosition": 44,
+        "yPosition": 74,
         "zOrderIndex": 9
       },
       {
@@ -149,7 +149,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 188,
-        "yPosition": 144,
+        "yPosition": 174,
         "zOrderIndex": 10
       },
       {
@@ -158,7 +158,7 @@
         "height": 100,
         "width": 100,
         "xPosition": 288,
-        "yPosition": 144,
+        "yPosition": 174,
         "zOrderIndex": 11
       }
     ],

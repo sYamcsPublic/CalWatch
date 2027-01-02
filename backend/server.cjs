@@ -15,7 +15,7 @@
 // エンドポイント:
 //   GET /calendar            … 今月（timeZone指定がなければAsia/Tokyo）のカレンダー
 //   GET /calendar?year=2026&month=12 … 指定月のカレンダー
-//   表示設定: ?api=3&appVersion=0.6.33&language=en|ja&weekStart=0|1|6&rich=0|1&timeZone=IANA名
+//   表示設定: ?api=3&appVersion=0.6.34&language=en|ja&weekStart=0|1|6&timeZone=IANA名
 //   （未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 //   時刻はその現地時間で生成する、0.6.26）
 //
@@ -24,8 +24,9 @@
 //   固定システムフォント（サイズ20・行高28px・左上揃え）のみ。
 //   画像に文字を焼く方法は、ウィジェットの画像コンテナが最大100×100px・
 //   4個までで、カレンダー全体（約322×252px）をそのままは覆えない。
-//   0.6.31のリッチ表示では200×200pxに詰めた専用キャンバスを
-//   バックエンド生成する（backend/rich-widget.mjs、既定OFF）。
+//   リッチ表示では200×200pxに詰めた専用キャンバスを
+//   バックエンド生成する（backend/rich-widget.mjs、0.6.34で
+//   一本化。年月行はプレーンテキストで画像の上に置く）。
 // - カード表示（352×288）は、区切りなし全角グリッドの視認性が悪いため、
 //   曜日ごとに列コンテナを分ける方式に変更した。列ピッチ46px×7列=322px、
 //   左右余白15pxずつ。列の位置はコンテナ座標で固定されるため、
@@ -44,7 +45,7 @@
 
 const http = require('http')
 
-// ウィジェット用リッチ画像の生成（api=3・rich=1のときだけ使う）。
+// ウィジェット用リッチ画像の生成（api=3で常に使う、0.6.34）。
 // ESMモジュールのため動的importで読み、応答前に完了を待つ。
 let renderRichWidgetTilesBase64 = null
 const richWidgetReady = import('./rich-widget.mjs').then((module) => {
@@ -389,14 +390,10 @@ function parseDisplayOptions(searchParams) {
   // API版を宣言したリクエストだけ新ロジックにする。api未指定・
   // 1以下・不正値は公開版0.6.29の旧ロジック（dateFormat基準）で、
   // 応答フィールドも旧版とバイト単位で同じ。api=2（0.6.30）は
-  // 言語設定の表現のみで、画像フィールド自体を返さない。api=3
-  // （0.6.31）は rich=1 宣言時のみウィジェット用リッチ画像
-  // （rich0〜rich3）を返し、rich未指定・0では画像フィールド
-  // 自体を返さない（0.6.33。公式ドキュメントでは欠落・不正な
-  // 画像値が前回画像を消す。0.6.31の空文字・0.6.32の透明タイル
-  // はどちらも実機で画像領域が覆いのまま残った。透明は公式に
-  // 「黒（消灯）扱い」で、画像の黒ピクセルが下のテキストを
-  // 上書きする形のため、タイルを返す限り覆いになる）。
+  // 言語設定の表現のみで、画像フィールド自体を返さない。api=3は
+  // 0.6.34のリッチ一本化で、rich パラメータの有無・値によらず
+  // 年月テキスト＋リッチ画像（rich0〜rich3）の新表現を返す
+  // （rich=0 を宣言する0.6.33 Betaも同じ新表現。切替は廃止）。
   // 将来の未知のapi値（4以上）は、宣言した
   // クライアントが新しい契約を理解する前提で、既知の最新
   // （api=3）として扱う。appVersionは診断用の併送で、ロジック
@@ -411,9 +408,10 @@ function parseDisplayOptions(searchParams) {
   const weekStart = Number(searchParams.get('weekStart'))
   return {
     api: api >= 3 ? 3 : api >= 2 ? 2 : 1,
-    // リッチ画像はapi=3でrich=1を宣言したときだけ。api=2以下に
-    // richパラメータが混ざっても無視する（旧版の表示を変えない）。
-    rich: api >= 3 && searchParams.get('rich') === '1',
+    // リッチ画像はapi=3で常に出す（0.6.34一本化）。旧 rich
+    // パラメータは値によらず無視する。api=2以下に混ざっても
+    // 無視する（旧版の表示を変えない）。
+    rich: api >= 3,
     appVersion: searchParams.get('appVersion') || null,
     dateFormat: legacyDateFormat,
     language:
@@ -486,41 +484,42 @@ function generateCalendar(year, month, options) {
     ecol4: columns[4], ecol5: columns[5], ecol6: columns[6],
   }
   // api=2以下（公開版0.6.29・0.6.30）には画像フィールド自体を
-  // 返さず、旧応答とバイト単位で同じにする。
+  // 返さず、旧応答とバイト単位で同じにする。プレーン列生成
+  // （buildCardColumns 等）はこの旧版互換のために現役のまま。
   if (displayOptions.api < 3) return plain
-  if (!displayOptions.rich) {
-    // リッチOFF: プレーン表示のまま、画像フィールド自体を
-    // 返さない（0.6.33）。公式ドキュメント「Missing or invalid
-    // live image values clear the previous image」に沿い、欠落で
-    // 前回画像を消させる。空文字（0.6.31）・透明タイル（0.6.32、
-    // 透明は黒扱いで黒ピクセルがテキストを上書きする）は実機で
-    // どちらも覆いが残ったため、値そのものを送らない形にする。
-    // layout側でもテキストを画像より小さいzOrderに置いた
-    // （0.6.33。実機の重なり順が小さい値が手前だった場合の保険。
-    // ON時はテキストが空なので見え方は変わらない）。
-    return plain
-  }
-  // リッチON（api=3・rich=1）: カレンダー本体は200×200px画像
-  // タイル4枚（カード／全画面で同一bindingを共有）。テキストは
-  // タップ時全画面の日付行だけ残し、他は空にする（年月行は
-  // 画像内にある）。生成は60秒間隔の取得時だけで毎秒ではない。
+  // --- 旧プレーン表現（0.6.33以前、すぐ戻せるようコメントで残す） ---
+  // 0.6.31〜0.6.33は rich 切替があり、OFF（rich未指定・0）では
+  // プレーン表示のまま画像フィールド自体を返さず、公式の
+  // 「Missing or invalid live image values clear the previous
+  // image」で前回画像を消させていた（空文字・透明タイルは実機で
+  // 覆いが残ったため）。ONでは年月も画像内に入れ、header と
+  // ecol3 を空にしていた。戻す場合は下記を復活させる:
+  //   if (!displayOptions.rich) return plain
+  //   // ON: header: '', ecol3: ''（年月は画像内、旧WIDGET_METRICS）
+  // --- ここまで旧表現 ---
+  // リッチ一本化（api=3、0.6.34）: カレンダー本体（曜日＋6週）は
+  // 200×200px画像タイル4枚（カード／全画面で同一bindingを共有）。
+  // 年月行は画像に入れずプレーンテキストで出す（カードは header、
+  // 全画面は ecol3 先頭行。言語準拠: en Apr 2027 / ja 和暦）。
+  // タップ時全画面の日付行もテキストのまま。他の列テキストは空。
+  // 生成は60秒間隔の取得時だけで毎秒ではない。
   const tiles = renderRichWidgetTilesBase64({
     year,
     month,
     today,
     language: displayOptions.language,
     weekStart: displayOptions.weekStart,
-    monthLine,
     weekdayLabels: [0, 1, 2, 3, 4, 5, 6].map((dow) =>
       weekdayLabel(dow, displayOptions.language)
     ),
   })
   return {
-    header: '',
+    header: plain.header,
     col0: '', col1: '', col2: '', col3: '',
     col4: '', col5: '', col6: '',
     headerExpanded: plain.headerExpanded,
-    ecol0: '', ecol1: '', ecol2: '', ecol3: '',
+    ecol0: '', ecol1: '', ecol2: '',
+    ecol3: monthLineInWideColumn(monthLine, baseMonthLine),
     ecol4: '', ecol5: '', ecol6: '',
     rich0: tiles[0], rich1: tiles[1], rich2: tiles[2], rich3: tiles[3],
   }
@@ -567,8 +566,8 @@ const server = http.createServer(async (req, res) => {
   } else if (url.pathname === '/calendar' && req.method === 'GET') {
     const options = parseDisplayOptions(url.searchParams)
     const { year, month } = parseYearMonth(url.searchParams, options.timeZone)
-    // リッチ画像生成モジュールが要るのはapi=3・rich=1のときだけ
-    // （0.6.33。OFFでは画像フィールド自体を返さない）。
+    // リッチ画像生成モジュールが要るのはapi=3のときだけ
+    // （0.6.34一本化。旧版互換の応答では読み込みを待たない）。
     if (options.rich) await richWidgetReady
     res.writeHead(200)
     res.end(JSON.stringify(generateCalendar(year, month, options), null, 2))

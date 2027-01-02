@@ -18,22 +18,25 @@
 //   ymd / mdy → English。保存し直すときは dateFormat を書かない。
 //   壊れた値・未知の値は既定値（English）へ落とし、起動を壊さない。
 //
-// リッチ表示（0.6.30試作、0.6.31でウィジェットへ拡張）:
-// - 既定OFF（プレーンテキスト）。ONのときプラグインのカレンダー本体と
-//   ウィジェット（カード／タップ時全画面）を画像で描く
-//   （src/rich-calendar.ts、ウィジェットはバックエンド生成）。
-//   ヘッダーのみ表示はプレーンのまま（位置循環を変えないため）。
+// リッチ表示（0.6.30試作、0.6.31でウィジェットへ拡張、0.6.34で
+// 一本化）:
+// - プラグインとウィジェット（カード／タップ時全画面）のカレンダー
+//   本体は常に画像で描く（src/rich-calendar.ts、ウィジェットは
+//   バックエンド生成）。切替スイッチは0.6.34で廃止し、旧設定に
+//   richCalendar が残っていても読み捨てて壊れない（parseSettings）。
+// - ダッシュボードの年月行だけはプレーンテキストで出す（カードは
+//   header、全画面は ecol3 先頭行）。年月を画像から外した分、
+//   200×200px画像の全高を曜日＋6週へ配分して間隔を広げた。
+//   ヘッダーのみ表示とヘッダー時計はプレーンのまま。
 //   ウィジェット画像は最大100×100px×4個のため200×200pxの専用
-//   キャンバスで、静的レイアウトにはプレーン用テキスト8個と
-//   画像4個を併記し、応答側でどちらか一方を空にして切り替える
-//   （OFF時は画像値を空にして前回画像を消す。公式ドキュメントの
-//   「欠落・不正な画像値は前回画像を消す」仕様）。詳細は README の
-//   「Rich calendar prototype」参照。
+//   キャンバスで、静的レイアウトにはテキスト8個と画像4個を併記
+//   する（旧プレーン列コンテナは戻しやすさのため宣言を残す）。
+//   詳細は README の「Rich calendar」参照。
 //
 // ウィジェットへの反映:
 // ウィジェットのデータ取得はEvenアプリが行うため、設定JSONそのものは
 // 渡せない。公式の config 方式（manifest.json の config.source.localStorage
-// → data.request.query）で渡すため、language / weekStart / rich と、実効
+// → data.request.query）で渡すため、language / weekStart と、実効
 // タイムゾーン（IANA名、例: Asia/Tokyo）は単独キーにもミラー保存する
 // （main.ts の saveSettings）。required にはしない（未保存でも
 // ウィジェットが既定値で取得できるようにするため）。
@@ -55,8 +58,6 @@ export type WeekStart = 0 | 1 | 6
 export interface CalWatchSettings {
   /** 表示言語。曜日・月名・年月行・日付行・グラスメニューを決める。 */
   language: Language
-  /** リッチ表示（プラグイン＋ウィジェットのカレンダーを画像描画）。既定OFF。 */
-  richCalendar: boolean
   /** スクロールロック中は月送り・位置循環のスクロールを受け付けない。 */
   scrollLocked: boolean
   /** 週の始まり。スマホ・グラス・ウィジェット共通。 */
@@ -76,6 +77,11 @@ export const WIDGET_WEEK_START_KEY = 'calwatch.widget.weekStart'
 export const WIDGET_TIME_ZONE_KEY = 'calwatch.widget.timeZone'
 export const WIDGET_API_KEY = 'calwatch.widget.api'
 export const WIDGET_APP_VERSION_KEY = 'calwatch.widget.appVersion'
+/**
+ * 旧リッチ切替のミラーキー（0.6.34で切替廃止）。manifest の config
+ * からは外したが、更新前の0.6.33ウィジェットが rich=0 のまま
+ * 残らないよう、main.ts が '1' を書き続ける移行用に残す。
+ */
 export const WIDGET_RICH_KEY = 'calwatch.widget.richCalendar'
 
 /**
@@ -85,12 +91,15 @@ export const WIDGET_RICH_KEY = 'calwatch.widget.richCalendar'
  * し、未宣言（公開版0.6.29以前）は旧表現のまま返すため、
  * バックエンドを先行デプロイしても既存ユーザーの表示は変わらない。
  * api=2 は言語設定の表現（0.6.30）、api=3 はウィジェットの
- * リッチ画像（rich宣言と rich0〜rich3 応答フィールド、0.6.31）。
+ * リッチ画像（rich0〜rich3 応答フィールド、0.6.31）。0.6.34で
+ * リッチ一本化し、api=3 は rich パラメータの有無・値によらず
+ * 年月テキスト＋画像の新表現を返す（旧 rich=0 宣言の0.6.33
+ * Betaも同じ新表現になる。公開0.6.29の未宣言と api=2 は不変）。
  * api=2 のクライアントには画像フィールド自体を返さない。
  */
 export const BACKEND_API_VERSION = '3'
 /** 診断用の併送。バックエンドのロジック切替には使わない。 */
-export const APP_VERSION = '0.6.33'
+export const APP_VERSION = '0.6.34'
 
 /**
  * スマホのシステム設定のタイムゾーン（IANA名、例: Asia/Tokyo、
@@ -201,7 +210,6 @@ export function getZonedNowParts(
 
 export const DEFAULT_SETTINGS: CalWatchSettings = {
   language: 'en',
-  richCalendar: false,
   scrollLocked: false,
   weekStart: 0,
   timeZone: 'auto',
@@ -250,9 +258,10 @@ export function parseSettings(raw: string): CalWatchSettings {
         : parsed.dateFormat === 'wareki'
           ? 'ja'
           : DEFAULT_SETTINGS.language
+    // 旧 richCalendar（0.6.33以前の切替）は読み捨てる。保存し直す
+    // ときは書かないため、旧設定が残っていても壊れない（0.6.34）。
     return {
       language,
-      richCalendar: parsed.richCalendar === true,
       scrollLocked: parsed.scrollLocked === true,
       weekStart: WEEK_STARTS.includes(parsed.weekStart as WeekStart)
         ? (parsed.weekStart as WeekStart)
@@ -400,7 +409,6 @@ export function menuItemLabels(settings: CalWatchSettings): {
   scrollLock: string
   language: string
   weekStart: string
-  richCalendar: string
 } {
   const nextWeek = nextWeekStart(settings.weekStart)
   if (settings.language === 'ja') {
@@ -410,7 +418,6 @@ export function menuItemLabels(settings: CalWatchSettings): {
         : 'スクロール固定',
       language: '言語：English',
       weekStart: `週開始：${WEEKDAY_JA[nextWeek]}曜`,
-      richCalendar: settings.richCalendar ? 'リッチ：オフ' : 'リッチ：オン',
     }
   }
   const WEEK_START_SHORT: Record<WeekStart, string> = {
@@ -422,7 +429,6 @@ export function menuItemLabels(settings: CalWatchSettings): {
     scrollLock: settings.scrollLocked ? 'Unlock Scroll' : 'Lock Scroll',
     language: 'Language: 日本語',
     weekStart: `Week: ${WEEK_START_SHORT[nextWeek]}`,
-    richCalendar: settings.richCalendar ? 'Rich: Off' : 'Rich: On',
   }
 }
 

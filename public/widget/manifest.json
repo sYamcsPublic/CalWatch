@@ -82,9 +82,6 @@
         },
         "timeZone": {
           "from": "config.timeZone"
-        },
-        "rich": {
-          "from": "config.rich"
         }
       }
     },
@@ -117,29 +114,28 @@
   "defaultData": {
     "response": {
       "header": "                        Dec 2026",
-      "col0": " Sun\n \n　6\n   13\n   20\n   27\n ",
-      "col1": " Mon\n \n　7\n   14\n   21\n  [28]\n ",
-      "col2": "  Tue\n     1\n　8\n   15\n   22\n   29\n ",
-      "col3": " Wed\n　2\n　9\n   16\n   23\n   30\n ",
-      "col4": "  Thu\n　3\n   10\n   17\n   24\n   31\n ",
-      "col5": "   Fri\n　4\n   11\n   18\n   25\n \n ",
-      "col6": "  Sat\n　5\n   12\n   19\n   26\n \n ",
+      "col0": "",
+      "col1": "",
+      "col2": "",
+      "col3": "",
+      "col4": "",
+      "col5": "",
+      "col6": "",
       "headerExpanded": "                                     Mon, 28 Dec 2026 16:24",
-      "ecol0": " Sun\n \n　6\n   13\n   20\n   27\n ",
-      "ecol1": " Mon\n \n　7\n   14\n   21\n  [28]\n ",
-      "ecol2": "  Tue\n     1\n　8\n   15\n   22\n   29\n ",
-      "ecol3": "                        Dec 2026\n                             Wed\n                            　2\n                            　9\n                               16\n                               23\n                               30\n                             ",
-      "ecol4": "  Thu\n　3\n   10\n   17\n   24\n   31\n ",
-      "ecol5": "   Fri\n　4\n   11\n   18\n   25\n \n ",
-      "ecol6": "  Sat\n　5\n   12\n   19\n   26\n \n "
+      "ecol0": "",
+      "ecol1": "",
+      "ecol2": "",
+      "ecol3": "                        Dec 2026",
+      "ecol4": "",
+      "ecol5": "",
+      "ecol6": ""
     },
     "config": {
       "api": "3",
-      "appVersion": "0.6.33",
+      "appVersion": "0.6.34",
       "language": "en",
       "weekStart": "0",
-      "timeZone": "Asia/Tokyo",
-      "rich": "0"
+      "timeZone": "Asia/Tokyo"
     }
   },
   "layout": "layout.json",
@@ -162,7 +158,7 @@
       },
       "required": false,
       "enum": [
-        "0.6.33"
+        "0.6.34"
       ]
     },
     "language": {
@@ -194,17 +190,6 @@
         "localStorage": "calwatch.widget.timeZone"
       },
       "required": false
-    },
-    "rich": {
-      "type": "string",
-      "source": {
-        "localStorage": "calwatch.widget.richCalendar"
-      },
-      "required": false,
-      "enum": [
-        "0",
-        "1"
-      ]
     }
   }
 }

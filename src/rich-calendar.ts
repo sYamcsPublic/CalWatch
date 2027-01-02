@@ -1,6 +1,5 @@
-// リッチ表示（0.6.30試作、0.6.31でウィジェットへ拡張）:
-// カレンダー本体を画像で描く。既定OFFで、スマホ設定とグラス
-// メニューで切り替える。
+// リッチ表示（0.6.30試作、0.6.31でウィジェットへ拡張、0.6.34で
+// 一本化）: カレンダー本体を常に画像で描く。切替は廃止した。
 //
 // 方式は Next Ride の知見を踏襲する: 事前レンダリングしたグリフ
 // アトラス（rich-font-atlas-data.ts、OFLフォント由来）を実行時に
@@ -22,8 +21,10 @@
 //   1ビュー最大4個・各100×100px以内（公式ドキュメント）なので
 //   200×200px（100×100タイル2×2）が上限。322×224pxのグリッドを
 //   そのままは覆えないため、ウィジェット専用に詰めた 200×200px
-//   キャンバスを別に描く（列ピッチ約28.6pxでも日付数字は19pxで
-//   プレーンの20pxとほぼ同じ大きさを保てる）。生成はバックエンド
+//   キャンバスを別に描く。0.6.34で年月行を画像から外して
+//   プレーンテキスト（カード header／全画面 ecol3先頭行）にし、
+//   画像の全高200pxを曜日＋6週へ配分した（行高25→27px）。
+//   生成はバックエンド
 //   （backend/rich-widget.mjs、同じアトラス・同じ描画で、テストで
 //   バイト一致を固定）。ここのウィジェット描画はその正本で、
 //   プラグイン自体は使わない。更新はウィジェットの60秒間隔で、
@@ -34,16 +35,15 @@
 //   実際に薄く見えるようにし（0.6.31の150は実機・プレビューで
 //   ほぼ同輝度に見えた）、今日はセルに合う角丸四角の輪郭で囲む
 //   （横長楕円は妙だという実機指摘。Dalbitの角丸四角が参考）。
-//   OFF時はプレーンテキストのまま（ウィジェットは画像フィールド
-//   自体を返さず前回画像を消す。0.6.33、backend/worker.js参照）。
-// - プラグインだけ0.6.33でLightアトラス＋小さい数字（日付
-//   24→20px、年月26→22px、曜日20→17px）へ。ウィジェットは
-//   Regular・現行数値のまま（実機で今の感じでよい）。
+// - プラグインは0.6.33でLightアトラス＋小さい数字（日付
+//   24→20px、年月26→22px、曜日20→17px）へ。ウィジェットも
+//   0.6.34でボールド感を下げるためRegular→Lightへそろえた
+//   （CJKは元々Regular。Regularアトラスは戻し用に残す）。
 // - PNGは無圧縮DEFLATE（stored blocks）。プラグインのタイルは
 //   1枚約18KB・4枚約72KB（月送り等のときだけ送信）、ウィジェット
 //   のタイルは1枚約10KB・base64で4枚約54KB（応答256KB以内）。
 
-import { ATLAS_SIZE, RICH_FONT_ATLAS, type AtlasGlyph } from './rich-font-atlas-data.ts'
+import { ATLAS_SIZE, type AtlasGlyph } from './rich-font-atlas-data.ts'
 import { RICH_FONT_ATLAS as RICH_FONT_ATLAS_LIGHT } from './rich-font-atlas-light-data.ts'
 import { formatMonthLine, weekdayLabel, type Language, type WeekStart } from './settings.ts'
 
@@ -60,8 +60,10 @@ export const RICH_CANVAS = {
 
 /**
  * ウィジェット用キャンバス（0.6.31）。画像上限100×100px×4個から
- * 200×200pxが最大で、カード（352×288）では x=76、タップ時全画面
- * （576×288）では x=188、どちらも y=44 に置く（layout.json）。
+ * 200×200pxが最大で、カード（352×288）では x=76・y=60（年月
+ * テキスト header y=32 の直下）、タップ時全画面（576×288）では
+ * x=188・y=74（年月テキスト ecol3 y=46 の直下）に置く
+ * （layout.json、0.6.34。以前は年月も画像内だったため両方y=44）。
  * タイル名 rich0〜rich3 は両ビュー共通で、同じbindingを共有する。
  */
 export const RICH_WIDGET_CANVAS = {
@@ -73,7 +75,8 @@ export const RICH_WIDGET_CANVAS = {
   columnPitch: 200 / 7,
   cardX: 76,
   expandedX: 188,
-  y: 44,
+  cardY: 60,
+  expandedY: 74,
 } as const
 
 export interface RichTile {
@@ -93,9 +96,9 @@ const decodedCache = new Map<string, Uint8Array>()
 /** Decode one glyph: base64 -> RLE -> packed 4-bit -> 8-bit grayscale. */
 export function decodeAtlasGlyph(
   ch: string,
-  atlas: RichAtlas = RICH_FONT_ATLAS
+  atlas: RichAtlas = RICH_FONT_ATLAS_LIGHT
 ): Uint8Array {
-  const cacheKey = `${atlas === RICH_FONT_ATLAS_LIGHT ? 'light' : 'regular'}:${ch}`
+  const cacheKey = `${atlas === RICH_FONT_ATLAS_LIGHT ? 'light' : 'other'}:${ch}`
   const cached = decodedCache.get(cacheKey)
   if (cached) return cached
   const glyph = atlas[ch]
@@ -129,7 +132,7 @@ function atlasGlyph(ch: string, atlas: RichAtlas): AtlasGlyph {
 /** Width of a string in em units at the atlas advances. */
 export function atlasTextWidthEm(
   text: string,
-  atlas: RichAtlas = RICH_FONT_ATLAS
+  atlas: RichAtlas = RICH_FONT_ATLAS_LIGHT
 ): number {
   return [...text].reduce((sum, ch) => sum + atlasGlyph(ch, atlas).a, 0)
 }
@@ -170,7 +173,7 @@ export function drawAtlasTextLine(
   fontSizePx: number,
   intensity = 255,
   invert = false,
-  atlas: RichAtlas = RICH_FONT_ATLAS
+  atlas: RichAtlas = RICH_FONT_ATLAS_LIGHT
 ): void {
   const widthEm = atlasTextWidthEm(text, atlas)
   const scale = fontSizePx / ATLAS_SIZE
@@ -318,8 +321,10 @@ interface RichMetrics {
   width: number
   height: number
   columnPitch: number
-  monthFontPx: number
-  monthBaselineY: number
+  /** 年月行を画像内に描く場合のみ（プラグイン）。ウィジェットは
+   * 年月をプレーンテキストで出すため未指定（0.6.34）。 */
+  monthFontPx?: number
+  monthBaselineY?: number
   weekdayFontPx: number
   weekdayFontPxJa: number
   weekdayBaselineY: number
@@ -334,9 +339,8 @@ interface RichMetrics {
 }
 
 const PLUGIN_METRICS: RichMetrics = {
-  // 0.6.33: プラグインだけ数字が大きく太く見えた実機指摘で、
-  // Lightアトラス＋一段小さい字へ。カード／全画面（ウィジェット）
-  // は今の感じでよいとのことなのでRegular・現行数値のまま。
+  // 0.6.33: プラグインの数字が大きく太く見えた実機指摘で、
+  // Lightアトラス＋一段小さい字へ（ウィジェットも0.6.34でLight）。
   atlas: RICH_FONT_ATLAS_LIGHT,
   width: RICH_CANVAS.width,
   height: RICH_CANVAS.height,
@@ -358,27 +362,27 @@ const PLUGIN_METRICS: RichMetrics = {
 }
 
 const WIDGET_METRICS: RichMetrics = {
-  atlas: RICH_FONT_ATLAS,
+  // 0.6.34: Regular→Lightでボールド感を下げ、年月行を画像から
+  // 外してプレーンテキスト化した分、曜日＋6週へ全高200pxを
+  // 配分した。旧: 年月20px（baseline20）・曜日baseline39・
+  // 先頭行top48・行高25px。新: 曜日baseline22・先頭行top35・
+  // 行高27px（6行で35+162=197px）。曜日→初週の日付baseline
+  // 間隔は28→33px、行ピッチは25→27pxに広がった。
+  atlas: RICH_FONT_ATLAS_LIGHT,
   width: RICH_WIDGET_CANVAS.width,
   height: RICH_WIDGET_CANVAS.height,
   columnPitch: RICH_WIDGET_CANVAS.columnPitch,
-  monthFontPx: 20,
-  monthBaselineY: 20,
   // 英語曜日は最長Mon/Wedが約2.13emで、列ピッチ約28.6pxに
   // 収まるのは13pxまで。日本語1文字は15pxで収まる。
   weekdayFontPx: 13,
   weekdayFontPxJa: 15,
-  weekdayBaselineY: 39,
-  // 0.6.32: キャンバス200×200pxは画像上限4枚×100×100pxから
-  // これ以上広げられない（2×2配置の外接矩形が上限で、面積も
-  // 40,000px²が最大）ため、内側の余白を詰めて日付を19→20px、
-  // 行高24→25pxへ拡大した。6行で48+150=198pxに収まる。
-  firstRowTop: 48,
-  rowHeight: 25,
+  weekdayBaselineY: 22,
+  firstRowTop: 35,
+  rowHeight: 27,
   dayFontPx: 20,
-  dayBaselineOffset: 19,
-  // セル約28.6×25pxに対し角丸四角は26×22px・角半径5px
-  // （左右約1.3px・上下1.5pxの余白）。2桁数字（送り幅約22.9px）
+  dayBaselineOffset: 20,
+  // セル約28.6×27pxに対し角丸四角は26×22px・角半径5px
+  // （左右約1.3px・上下2.5pxの余白）。2桁数字（送り幅約22.9px）
   // が内側に収まる。
   todayBoxHalfWidth: 13,
   todayBoxHalfHeight: 11,
@@ -429,13 +433,16 @@ function renderRichFramebuffer(
   const columnCenter = (columnIndex: number) =>
     columnIndex * columnPitch + columnPitch / 2
 
-  // Month line (same wording as the plain month line).
-  drawAtlasTextLine(
-    fb, width, height,
-    formatMonthLine(input.year, input.month, input.language),
-    width / 2, metrics.monthBaselineY, metrics.monthFontPx,
-    255, false, metrics.atlas
-  )
+  // Month line (plugin only; the widget shows it as plain text
+  // above the image since 0.6.34, so its metrics omit it).
+  if (metrics.monthFontPx !== undefined && metrics.monthBaselineY !== undefined) {
+    drawAtlasTextLine(
+      fb, width, height,
+      formatMonthLine(input.year, input.month, input.language),
+      width / 2, metrics.monthBaselineY, metrics.monthFontPx,
+      255, false, metrics.atlas
+    )
+  }
 
   // Weekday row; weekends dimmer. No rules (removed in 0.6.31).
   for (let columnIndex = 0; columnIndex < 7; columnIndex++) {
@@ -502,7 +509,9 @@ export function renderRichCalendarFramebuffer(
 }
 
 /**
- * Render the widget month grid into the 200x200 framebuffer. The
+ * Render the widget month grid (weekday row and six week rows; the
+ * month line is plain text above the image) into the 200x200
+ * framebuffer. The
  * backend (backend/rich-widget.mjs) renders the identical image for
  * the widget response; tests pin the two to the same PNG bytes.
  */
@@ -570,6 +579,6 @@ export function renderRichCalendarTiles(input: RichCalendarInput): RichTile[] {
  */
 export function renderRichWidgetTiles(input: RichCalendarInput): RichTile[] {
   const fb = renderRichWidgetFramebuffer(input)
-  const { width, tileWidth, tileHeight, cardX, y } = RICH_WIDGET_CANVAS
-  return splitTiles(fb, width, tileWidth, tileHeight, cardX, y, 9, 'rich')
+  const { width, tileWidth, tileHeight, cardX, cardY } = RICH_WIDGET_CANVAS
+  return splitTiles(fb, width, tileWidth, tileHeight, cardX, cardY, 9, 'rich')
 }

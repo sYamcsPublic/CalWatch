@@ -11,16 +11,15 @@
 //   一行目=年月日曜時分秒、二行目=年月。表現は言語設定に従う
 //   （0.6.30。en: Sat, 3 Apr 2027 07:03:08 / Apr 2027、
 //   ja: 2027/4/3(土)7:03:08 / 令和9年4月）。
-// - 言語設定はカレンダープレビューの直下のセクションに置く
-//   （0.6.30で旧 Date Format を廃止し最上位にしたが、実機確認で
-//   0.6.31にカレンダー表示の直下へ移した）。固定見出しは英語先・
-//   日本語後の和英併記のままで、プレビューとグラス表示が単一言語で
-//   切り替わる。
-// - リッチ表示（既定OFF）の切替もここに置く。対象はプラグインと
-//   ウィジェット（カード／タップ時全画面）のカレンダーで、
-//   ヘッダーのみ表示はプレーンテキストのままであることを注記する。
-//   プレビューもリッチ意匠（週末減光・今日の角丸四角囲み）に追随する。
-//   切替はヘッダー位置より上に置く（0.6.32、実機指摘）。
+// - セクションの並びは0.6.34で整理し、カレンダープレビューの
+//   下に操作設定・表示設定・言語設定の順に置く（言語は0.6.31で
+//   カレンダー直下へ移したが、今回の順指定を優先して最後へ）。
+//   操作設定はスクロールロック、表示設定はヘッダー位置・週の
+//   始まり・タイムゾーン、言語設定は表示言語。固定見出しは
+//   英語先・日本語後の和英併記のままで、プレビューとグラス表示が
+//   単一言語で切り替わる。
+// - リッチ表示は0.6.34で一本化し切替を削除した。プレビューは
+//   常にリッチ意匠（週末減光・今日の角丸四角囲み）。
 // - 設定変更は上部のカレンダープレビューへ即時反映する。main.ts の
 //   ハンドラが updateSettings を呼び、applySettings がプレビューを
 //   作り直す（0.6.24。以前はスマホ側で変えてもプレビューが古い
@@ -54,7 +53,6 @@ export interface PhoneUiHandlers {
   onHeaderPositionChange: (index: number) => void
   onScrollLockChange: (locked: boolean) => void
   onLanguageChange: (language: Language) => void
-  onRichCalendarChange: (richCalendar: boolean) => void
   onWeekStartChange: (weekStart: WeekStart) => void
   onTimeZoneChange: (timeZone: string) => void
 }
@@ -113,11 +111,9 @@ function renderCalendarPreview(
   const firstDay = new Date(year, month - 1, 1).getDay()
   const offset = (firstDay - settings.weekStart + 7) % 7
   const daysInMonth = new Date(year, month, 0).getDate()
-  // リッチ表示中はプレビューもリッチ意匠に寄せる（週末減光・
-  // 今日の角丸四角囲み・罫線なし、phone.css の .rich）。
-  parts.grid.className = settings.richCalendar
-    ? 'phone-calendar rich'
-    : 'phone-calendar'
+  // プレビューは常にリッチ意匠（週末減光・今日の角丸四角囲み・
+  // 罫線なし、phone.css の .rich。0.6.34一本化）。
+  parts.grid.className = 'phone-calendar rich'
   const cells: HTMLElement[] = []
   for (let col = 0; col < 7; col++) {
     const dow = (settings.weekStart + col) % 7
@@ -159,7 +155,7 @@ export function initPhoneUi(
 
   const main = el('main', 'phone-main')
 
-  // --- Language / 言語（カレンダー表示の直下、0.6.31で移動） ---
+  // --- Language / 言語（操作設定・表示設定の後、0.6.34整理） ---
   const languageSection = el('section', 'phone-section')
   languageSection.append(el('h2', undefined, 'Language / 言語'))
   const languageCard = el('div', 'phone-card')
@@ -196,37 +192,6 @@ export function initPhoneUi(
   const displaySection = el('section', 'phone-section')
   displaySection.append(el('h2', undefined, 'Display Settings / 表示設定'))
   const displayCard = el('div', 'phone-card')
-
-  const richRow = el('div', 'phone-toggle-row')
-  const richText = el(
-    'div',
-    'phone-toggle-text',
-    'Rich Calendar (Prototype) / リッチ表示（試作）'
-  )
-  richText.append(
-    el(
-      'small',
-      undefined,
-      'Draws the plugin and widget calendars as images with a boxed ' +
-        'today and dimmed weekends. The header-only view stays plain ' +
-        'text. / プラグインとウィジェットのカレンダーを画像で描き、' +
-        '今日を角丸四角で囲んで週末を暗くします。ヘッダーのみ表示は' +
-        'プレーンテキストのままです。'
-    )
-  )
-  const richToggle = el('label', 'phone-toggle')
-  const richInput = el('input')
-  richInput.type = 'checkbox'
-  richInput.disabled = true
-  richInput.setAttribute('aria-label', 'Rich Calendar')
-  richInput.addEventListener('change', () => {
-    handlers.onRichCalendarChange(richInput.checked)
-  })
-  richToggle.append(richInput, el('span', 'phone-toggle-track'))
-  richRow.append(richText, richToggle)
-  displayCard.append(richRow)
-
-  displayCard.append(el('div', 'phone-divider'))
 
   const positionLabel = el(
     'label',
@@ -358,9 +323,8 @@ export function initPhoneUi(
       'スワイプ下：翌月へ（ヘッダーのみ表示中は位置を次へ）',
     'Tap: back to this month, or switch header-only view / ' +
       'タップ：今月へ戻る／ヘッダーのみ表示と切り替え',
-    'Tap + long press: menu (Scroll Lock, Language, Week Starts On, ' +
-      'Rich Calendar) / タップ＋長押し：メニュー（スクロール固定、言語、' +
-      '週開始、リッチ表示）',
+    'Tap + long press: menu (Scroll Lock, Week Starts On, Language) / ' +
+      'タップ＋長押し：メニュー（スクロール固定、週開始、言語）',
     'Double tap: exit confirmation / ダブルタップ：終了確認',
   ]) {
     helpList.append(el('li', undefined, text))
@@ -379,12 +343,13 @@ export function initPhoneUi(
       '注意：ウィジェットへの反映には最大60秒ほどかかる場合があります。'
   )
 
-  // 言語設定はカレンダー表示の直下（0.6.31、実機確認での是正）。
+  // 並びは操作設定・表示設定・言語設定（0.6.34整理。言語を
+  // カレンダー直下に置いた0.6.31の配置より今回の順指定を優先）。
   main.append(
     calendarSection,
-    languageSection,
-    displaySection,
     controlSection,
+    displaySection,
+    languageSection,
     helpSection,
     status,
     footnote
@@ -399,9 +364,10 @@ export function initPhoneUi(
     languageExample.textContent =
       `Example: date line ${example.dateLine}, ` +
       `month line ${example.monthLine}. ` +
-      'The widget card shows the month line only. / ' +
+      'The widget card shows the month line as text above the ' +
+      'calendar image. / ' +
       `例：日付行 ${example.dateLine}、年月行 ${example.monthLine}。` +
-      'ウィジェットカードは年月行のみ表示します。'
+      'ウィジェットカードは年月行をテキストで画像の上に表示します。'
   }
   updateLanguageExample(DEFAULT_SETTINGS.language)
 
@@ -427,7 +393,6 @@ export function initPhoneUi(
   const applySettings = (settings: CalWatchSettings) => {
     currentSettings = settings
     lockInput.checked = settings.scrollLocked
-    richInput.checked = settings.richCalendar
     languageSelect.value = settings.language
     weekSelect.value = String(settings.weekStart)
     timeZoneSelect.value = settings.timeZone
@@ -441,7 +406,6 @@ export function initPhoneUi(
       positionSelect.value = String(headerPositionIndex)
       positionSelect.disabled = false
       languageSelect.disabled = false
-      richInput.disabled = false
       weekSelect.disabled = false
       timeZoneSelect.disabled = false
       lockInput.disabled = false

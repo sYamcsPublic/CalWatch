@@ -1,4 +1,5 @@
-// ウィジェット用リッチ表示のバックエンド生成（0.6.31）。
+// ウィジェット用リッチ表示のバックエンド生成（0.6.31、0.6.34で
+// リッチ一本化・年月テキスト化・Light化）。
 //
 // ウィジェットのデータ取得はEvenアプリが行い、表示データは
 // バックエンド応答で届くため、リッチ画像もここで生成して
@@ -7,10 +8,13 @@
 // 透明は黒（消灯）扱い。OFF時の扱いは下の0.6.33注記参照）。
 // 宣言（layout.jsonの画像コンテナ4個・各100×100px）はehpk同梱で、
 // カード／タップ時全画面は同名コンテナ rich0〜rich3 で同じ
-// bindingを共有するので、応答に載るタイルは4枚分だけ。
+// bindingを共有するので、応答に載るタイルは4枚分だけ。年月行は
+// 画像に入れず、応答の header（カード）／ecol3先頭行（全画面）
+// のプレーンテキストで出す（0.6.34）。
 //
 // 描画は src/rich-calendar.ts のウィジェット描画と同一でなければ
-// ならない（同じアトラス backend/rich-font-atlas-data.mjs、同じ
+// ならない（同じLightアトラス
+// backend/rich-font-atlas-light-data.mjs、同じ
 // 配置・意匠: 罫線なし、週末は輝度100/255、今日はセル内の
 // 角丸四角囲み。0.6.32）。
 // テストでPNGバイト一致を固定する。生成はウィジェットの60秒
@@ -19,7 +23,7 @@
 // 約10KB、base64で4枚約54KB。応答全体でも256KB上限以内
 // （実測値はREADMEとテスト参照）。
 
-import { ATLAS_SIZE, RICH_FONT_ATLAS } from './rich-font-atlas-data.mjs'
+import { ATLAS_SIZE, RICH_FONT_ATLAS } from './rich-font-atlas-light-data.mjs'
 
 export const RICH_WIDGET_CANVAS = {
   width: 200,
@@ -30,19 +34,20 @@ export const RICH_WIDGET_CANVAS = {
 }
 
 // src/rich-calendar.ts の WIDGET_METRICS と一致させること。
+// 0.6.34: 年月行を画像から外し、曜日baseline22・先頭行top35・
+// 行高27pxへ配分し直した（旧: 年月baseline20・曜日39・top48・
+// 行高25px）。アトラスもRegular→Light。
 const WIDGET_METRICS = {
   width: 200,
   height: 200,
   columnPitch: 200 / 7,
-  monthFontPx: 20,
-  monthBaselineY: 20,
   weekdayFontPx: 13,
   weekdayFontPxJa: 15,
-  weekdayBaselineY: 39,
-  firstRowTop: 48,
-  rowHeight: 25,
+  weekdayBaselineY: 22,
+  firstRowTop: 35,
+  rowHeight: 27,
   dayFontPx: 20,
-  dayBaselineOffset: 19,
+  dayBaselineOffset: 20,
   todayBoxHalfWidth: 13,
   todayBoxHalfHeight: 11,
   todayBoxRadius: 5,
@@ -258,21 +263,24 @@ function drawTodayRoundedRect(
   }
 }
 
-// リッチOFFの画像消去について（0.6.33）: 空文字（0.6.31）も
-// 透明PNGタイル（0.6.32）も実機では画像領域がプレーンテキスト
-// の覆いのまま残った。公式ドキュメントでは透明は「黒（消灯）
-// 扱い」で、画像の黒ピクセルが下のテキストを上書きするため、
-// どんなタイルを返しても覆いになる。そこでOFF時は画像
-// フィールド自体を返さず、公式の「Missing or invalid live
-// image values clear the previous image」で前回画像を消させる
-// （worker.js / server.cjs）。透明タイル生成はここから削除した。
+// リッチOFFの画像消去について（0.6.33、0.6.34で切替廃止により
+// 経緯として残す）: 空文字（0.6.31）も透明PNGタイル（0.6.32）も
+// 実機では画像領域がプレーンテキストの覆いのまま残った。公式
+// ドキュメントでは透明は「黒（消灯）扱い」で、画像の黒ピクセル
+// が下のテキストを上書きするため、どんなタイルを返しても覆いに
+// なる。そこでOFF時は画像フィールド自体を返さず、公式の
+// 「Missing or invalid live image values clear the previous
+// image」で前回画像を消させていた。0.6.34からはapi=3では常に
+// 画像を返し、年月テキストだけを画像の上に置く。
 
 /**
- * Render the widget month grid into the 200x200 framebuffer.
+ * Render the widget month grid (weekday row and six week rows; the
+ * month line is plain text above the image) into the 200x200
+ * framebuffer.
  * input: { year, month, today: {year, month, day}, language,
- *          weekStart, monthLine, weekdayLabels }
- * monthLine / weekdayLabels are formatted by the caller (worker.js /
- * server.cjs) so Wareki and language expressions stay in one place.
+ *          weekStart, weekdayLabels }
+ * weekdayLabels are formatted by the caller (worker.js /
+ * server.cjs) so language expressions stay in one place.
  */
 export function renderRichWidgetFramebuffer(input) {
   const metrics = WIDGET_METRICS
@@ -280,11 +288,6 @@ export function renderRichWidgetFramebuffer(input) {
   const fb = new Uint8Array(width * height)
   const columnCenter = (columnIndex) =>
     columnIndex * columnPitch + columnPitch / 2
-
-  drawAtlasTextLine(
-    fb, width, height, input.monthLine,
-    width / 2, metrics.monthBaselineY, metrics.monthFontPx
-  )
 
   // Weekday row; weekends dimmer. No rules (removed in 0.6.31).
   for (let columnIndex = 0; columnIndex < 7; columnIndex++) {

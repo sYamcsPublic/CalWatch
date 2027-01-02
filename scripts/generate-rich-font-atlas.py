@@ -23,17 +23,16 @@ Licence texts live in licenses/. Usage (Pillow required):
     --noto-sans NotoSans-Regular.ttf \
     --noto-cjk-jp NotoSansCJK-Regular.ttc
 
-Plugin-only Light atlas (0.6.33: plugin digits looked too large and
-too bold on device, while the widget card/expanded look was right,
-so the plugin gets its own thinner atlas and the widget keeps
-Regular; the backend copy is unused for Light, hence /tmp):
+Light atlas (0.6.33: plugin digits looked too large and too bold
+on device, so the plugin got its own thinner atlas; 0.6.34: the
+widget followed to Light and the backend copy is now used):
 
   python3 scripts/generate-rich-font-atlas.py \
     --noto-sans NotoSans-Light.ttf \
     --noto-cjk-jp NotoSansCJK-Regular.ttc \
     --latin-label "Noto Sans Light" \
     --out src/rich-font-atlas-light-data.ts \
-    --out-backend /tmp/rich-font-atlas-light-data.mjs
+    --out-backend backend/rich-font-atlas-light-data.mjs
 """
 
 import argparse

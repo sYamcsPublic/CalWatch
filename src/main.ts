@@ -40,14 +40,14 @@
 //
 //
 // 表示はバックエンドに依存せず、このファイル内で生成する。
-// 今日は [17] の括弧強調（リッチ表示ではセル内の角丸四角囲み）、
-// ヘッダーは年月日時分秒を毎秒更新する。0.6.30で言語設定
-// （English／日本語）を最上位にし、リッチ表示の試作を追加した。
-// 0.6.31でリッチ表示はウィジェット（カード／タップ時全画面、
-// バックエンド生成）にも広がり、意匠を是正した（罫線なし・
-// 細いフォント・囲みはセル内。0.6.32で角丸四角・週末輝度100。
-// 0.6.33でOFF時は画像フィールド自体を返さない形へ変え、
-// プラグインのリッチはLight＋小さい数字にした）。
+// カレンダー本体はリッチ画像で、今日はセル内の角丸四角囲み
+// （旧プレーンの [17] 括弧強調は画像が拒否されたときの
+// フォールバックとヘッダーのみ表示に残る）。ヘッダーは
+// 年月日時分秒を毎秒更新する。0.6.30で言語設定（English／
+// 日本語）を入れ、リッチ表示の試作を追加した。0.6.31で
+// ウィジェット（カード／タップ時全画面、バックエンド生成）にも
+// 広がり、0.6.34で切替を廃止してリッチ一本化した（ダッシュ
+// ボードの年月行だけプレーンテキスト、ウィジェットもLight化）。
 // 操作案内と「今日の日付」パネルは廃止。月送りは保存せず、
 // ダッシュボード表示とは連動しない（ダッシュボードは常に今月）。
 //
@@ -224,18 +224,20 @@ const HEADER_POSITION_LABELS = [
 // メニューには入れない）。保存はSDK localStorage。配置位置キーは
 // 従来どおり別に保持する。
 // 0.6.30で Date Format を廃止し、言語設定（English／日本語）を
-// 最上位にした。曜日・月名・年月行・日付行・メニュー文言は言語に
-// 従う（settings.ts参照）。リッチ表示の切替もメニューに入れる。
+// 入れた。曜日・月名・年月行・日付行・メニュー文言は言語に
+// 従う（settings.ts参照）。グラスメニューの並びは0.6.34で
+// スクロール操作・週開始・言語の順に整理した。
 let settings: CalWatchSettings = { ...DEFAULT_SETTINGS }
 
 // グラス側メニュー項目ID。文言は現在状態ではなく切り替え先を示す。
 const MENU_ITEM_SCROLL_LOCK = 1
 const MENU_ITEM_LANGUAGE = 2
 const MENU_ITEM_WEEK_START = 3
-const MENU_ITEM_RICH_CALENDAR = 4
+// 旧 MENU_ITEM_RICH_CALENDAR = 4 は0.6.34の切替廃止で削除。
 
 function buildMenuObject(): MenuContainerProperty {
   const labels = menuItemLabels(settings)
+  // 並びはスクロール操作・週開始・言語（0.6.34整理）。
   return new MenuContainerProperty({
     menuItems: [
       new MenuItemProperty({
@@ -243,16 +245,12 @@ function buildMenuObject(): MenuContainerProperty {
         itemName: labels.scrollLock,
       }),
       new MenuItemProperty({
-        itemID: MENU_ITEM_LANGUAGE,
-        itemName: labels.language,
-      }),
-      new MenuItemProperty({
         itemID: MENU_ITEM_WEEK_START,
         itemName: labels.weekStart,
       }),
       new MenuItemProperty({
-        itemID: MENU_ITEM_RICH_CALENDAR,
-        itemName: labels.richCalendar,
+        itemID: MENU_ITEM_LANGUAGE,
+        itemName: labels.language,
       }),
     ],
   })
@@ -353,13 +351,6 @@ const phoneUi = initPhoneUi(HEADER_POSITION_LABELS, {
     void rebuildCurrent()
     phoneUi.setStatus('Saved / 保存しました')
   },
-  onRichCalendarChange: (richCalendar: boolean) => {
-    settings = { ...settings, richCalendar }
-    phoneUi.updateSettings(settings)
-    void saveSettings()
-    void rebuildCurrent()
-    phoneUi.setStatus('Saved / 保存しました')
-  },
   onWeekStartChange: (weekStart: WeekStart) => {
     settings = { ...settings, weekStart }
     phoneUi.updateSettings(settings)
@@ -407,14 +398,11 @@ async function saveSettings(): Promise<void> {
     await bridge.setLocalStorage(WIDGET_API_KEY, BACKEND_API_VERSION)
     await bridge.setLocalStorage(WIDGET_APP_VERSION_KEY, APP_VERSION)
     await bridge.setLocalStorage(WIDGET_LANGUAGE_KEY, settings.language)
-    // リッチ表示もウィジェットへ渡す（0.6.31、api=3契約）。
-    // ONのときだけバックエンドが画像タイルを返し、OFFでは
-    // 画像フィールド自体を返さず前回画像を消させる（0.6.33。
-    // 空文字・透明タイルは実機で覆いが残った）。
-    await bridge.setLocalStorage(
-      WIDGET_RICH_KEY,
-      settings.richCalendar ? '1' : '0'
-    )
+    // 旧リッチ切替のミラーは '1' 固定で書き続ける（0.6.34移行）。
+    // manifest の config からは外したので新ウィジェットは送らない
+    // が、更新前の0.6.33ウィジェットが rich=0 のまま残らない
+    // ようにする（バックエンドも api=3 では rich を無視する）。
+    await bridge.setLocalStorage(WIDGET_RICH_KEY, '1')
     await bridge.setLocalStorage(
       WIDGET_WEEK_START_KEY,
       String(settings.weekStart)
@@ -516,21 +504,23 @@ function buildContainers() {
   ]
 }
 
-// リッチ表示（0.6.30試作、既定OFF）: プラグインのカレンダー本体を画像タイル
-// 4枚（161×112px、プラグイン画像上限288×144px・4個以内）で描く。
-// ヘッダー（毎秒の時計）はテキストのまま。入力は全面の透明な
-// テキストコンテナが受け取る。コンテナはテキスト2＋画像4＝6個で、
-// プレーンモードの8テキストコンテナとは別構成。ヘッダーのみ表示では
-// リッチを使わず、従来の位置循環をそのまま維持する。
-// 画像の生成・送信は月送り・設定変更・日付変更のときだけで、
-// 毎秒はヘッダーのテキスト更新のみ（renderCurrent / setInterval）。
+// リッチ表示（0.6.34一本化）: プラグインのカレンダー本体を常に
+// 画像タイル4枚（161×112px、プラグイン画像上限288×144px・4個
+// 以内）で描く。ヘッダー（毎秒の時計）はテキストのまま。入力は
+// 全面の透明なテキストコンテナが受け取る。コンテナはテキスト
+// 2＋画像4＝6個で、ヘッダーのみ表示の8テキストコンテナとは
+// 別構成。ヘッダーのみ表示ではリッチを使わず、従来の位置循環を
+// そのまま維持する。画像の生成・送信は月送り・設定変更・
+// 日付変更のときだけで、毎秒はヘッダーのテキスト更新のみ
+// （renderCurrent / setInterval）。画像構成が実機に拒否された
+// ときだけプレーン構成へ落とす安全弁は残す（rebuildCurrent）。
 let richActive = false
 
 function richEnabled(): boolean {
-  return settings.richCalendar && !headerOnly
+  return !headerOnly
 }
 
-function buildRichPage() {
+function buildRichContainers() {
   const tiles = renderRichCalendarTiles({
     year: current.year,
     month: current.month,
@@ -540,54 +530,110 @@ function buildRichPage() {
   })
   return {
     tiles,
+    textObject: [
+      new TextContainerProperty({
+        xPosition: 0,
+        yPosition: 0,
+        width: 576,
+        height: 288,
+        borderWidth: 0,
+        paddingLength: 0,
+        containerID: 2,
+        containerName: 'capture',
+        content: ' ',
+        isEventCapture: 1,
+        zOrderIndex: 0,
+      }),
+      new TextContainerProperty({
+        xPosition: 0,
+        yPosition: 6,
+        width: 576,
+        height: 28,
+        borderWidth: 0,
+        paddingLength: 0,
+        containerID: ID_HEADER,
+        containerName: 'header',
+        content: headerText(),
+        isEventCapture: 0,
+        zOrderIndex: 9,
+      }),
+    ],
+    imageObject: tiles.map(
+      (tile, index) =>
+        new ImageContainerProperty({
+          xPosition: tile.xPosition,
+          yPosition: tile.yPosition,
+          width: tile.width,
+          height: tile.height,
+          containerID: tile.containerID,
+          containerName: tile.containerName,
+          zOrderIndex: 2 + index,
+        })
+    ),
+  }
+}
+
+function buildRichPage() {
+  const { tiles, textObject, imageObject } = buildRichContainers()
+  return {
+    tiles,
     page: new RebuildPageContainer({
       containerTotalNum: 6,
-      textObject: [
-        new TextContainerProperty({
-          xPosition: 0,
-          yPosition: 0,
-          width: 576,
-          height: 288,
-          borderWidth: 0,
-          paddingLength: 0,
-          containerID: 2,
-          containerName: 'capture',
-          content: ' ',
-          isEventCapture: 1,
-          zOrderIndex: 0,
-        }),
-        new TextContainerProperty({
-          xPosition: 0,
-          yPosition: 6,
-          width: 576,
-          height: 28,
-          borderWidth: 0,
-          paddingLength: 0,
-          containerID: ID_HEADER,
-          containerName: 'header',
-          content: headerText(),
-          isEventCapture: 0,
-          zOrderIndex: 9,
-        }),
-      ],
-      imageObject: tiles.map(
-        (tile, index) =>
-          new ImageContainerProperty({
-            xPosition: tile.xPosition,
-            yPosition: tile.yPosition,
-            width: tile.width,
-            height: tile.height,
-            containerID: tile.containerID,
-            containerName: tile.containerName,
-            zOrderIndex: 2 + index,
-          })
-      ),
+      textObject,
+      imageObject,
       menuObject: buildMenuObject(),
     }),
   }
 }
 
+async function sendRichTiles(
+  tiles: ReturnType<typeof renderRichCalendarTiles>
+): Promise<void> {
+  for (const tile of tiles) {
+    await bridge.updateImageRawData(
+      new ImageRawDataUpdate({
+        containerID: tile.containerID,
+        containerName: tile.containerName,
+        imageData: tile.png,
+      })
+    )
+  }
+}
+
 async function createStartUpWithRetry(): Promise<boolean> {
+  // リッチ一本化（0.6.34）: 起動直後から画像構成で描く（設定
+  // 読み込み前は既定設定、読み込み後に rebuildCurrent で反映）。
+  // 画像構成が拒否されたときだけ旧プレーン構成で起動する。
+  try {
+    const { tiles, textObject, imageObject } = buildRichContainers()
+    const result = await bridge.createStartUpPageContainer(
+      new CreateStartUpPageContainer({
+        containerTotalNum: 6,
+        textObject,
+        imageObject,
+        menuObject: buildMenuObject(),
+      })
+    )
+    if (result === 0) {
+      // ページ自体はできたので、タイル送信に失敗しても起動成功と
+      // する（設定読み込み後の rebuildCurrent で再送する）。
+      try {
+        await sendRichTiles(tiles)
+        richActive = true
+      } catch (error) {
+        console.error('Cal Watch plugin: rich startup tiles failed:', error)
+        richActive = false
+      }
+      return true
+    }
+    console.error(
+      'Cal Watch plugin: rich createStartUpPageContainer failed:',
+      result
+    )
+  } catch (error) {
+    console.error('Cal Watch plugin: rich startup failed, plain fallback:', error)
+  }
+  richActive = false
   for (let attempt = 0; attempt < 3; attempt++) {
     const result = await bridge.createStartUpPageContainer(
       new CreateStartUpPageContainer({
@@ -685,24 +731,16 @@ async function renderCurrent(): Promise<void> {
 // 位置変更・ヘッダのみ表示の出入りで header の y/高さが変わるときは、
 // 同じ8コンテナでページを作り直す。textContainerUpgrade では位置を
 // 変えられないため。失敗したら通常のテキスト更新にフォールバックする。
-// リッチ表示のときは画像タイル構成で作り直し、タイルを送る。
-// リッチ構成が実機に拒否されたらプレーン構成へ落として表示を守る
-// （設定自体はONのまま残り、次回の作り直しで再試行する）。
+// カレンダー表示では画像タイル構成で作り直し、タイルを送る。
+// 画像構成が実機に拒否されたときだけプレーン構成へ落として
+// 表示を守る（次回の作り直しで画像を再試行する）。
 async function rebuildCurrent(): Promise<void> {
   if (richEnabled()) {
     try {
       const { tiles, page } = buildRichPage()
       const ok = await bridge.rebuildPageContainer(page)
       if (!ok) throw new Error('rebuildPageContainer returned false')
-      for (const tile of tiles) {
-        await bridge.updateImageRawData(
-          new ImageRawDataUpdate({
-            containerID: tile.containerID,
-            containerName: tile.containerName,
-            imageData: tile.png,
-          })
-        )
-      }
+      await sendRichTiles(tiles)
       richActive = true
       return
     } catch (error) {
@@ -817,11 +855,6 @@ bridge.onEvenHubEvent((event) => {
       void rebuildCurrent()
     } else if (menuItemClickEvent.itemID === MENU_ITEM_LANGUAGE) {
       settings = { ...settings, language: nextLanguage(settings.language) }
-      void saveSettings()
-      phoneUi.updateSettings(settings)
-      void rebuildCurrent()
-    } else if (menuItemClickEvent.itemID === MENU_ITEM_RICH_CALENDAR) {
-      settings = { ...settings, richCalendar: !settings.richCalendar }
       void saveSettings()
       phoneUi.updateSettings(settings)
       void rebuildCurrent()
