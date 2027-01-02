@@ -11,7 +11,7 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.34` (Beta)
+- Current version: `0.6.35` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
@@ -25,6 +25,17 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.35: widget weekday header fix. At 13px the Light atlas thin
+  horizontal strokes (the T bar in Tue/Thu, the F bar and i stem in
+  Fri) fell between bilinear sample points and looked clipped or
+  weekend-dimmed on device. The widget weekday row (src and backend)
+  now uses area-average sampling; the plugin and day digits keep the
+  previous bilinear rendering. Pixel tests pin both languages and
+  all three week starts: weekend columns cap at intensity 100,
+  weekday columns stay clearly brighter, and the English top-stroke
+  band carries real ink. Backend `api=3` expression shape is
+  unchanged; undeclared (published 0.6.29) and `api=2` responses are
+  byte-for-byte unchanged.
 - 0.6.34: rich calendar unified — the toggle is gone (phone screen
   and glasses menu; old saved values are ignored) and the plugin,
   widget card, and expanded view always draw the calendar as an
@@ -336,7 +347,7 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=3&appVersion=0.6.34&language=en|ja&weekStart=0|1|6
+    ?api=3&appVersion=0.6.35&language=en|ja&weekStart=0|1|6
     &timeZone=America/New_York
 ```
 
@@ -451,7 +462,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.34 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.35 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:

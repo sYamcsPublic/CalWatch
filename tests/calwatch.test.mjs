@@ -295,7 +295,7 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
     for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
       const { data, bytes } = await fetchCalendar(
-        `year=2026&month=12&api=3&appVersion=0.6.34&language=${language}${richParam}&timeZone=Asia/Tokyo`
+        `year=2026&month=12&api=3&appVersion=0.6.35&language=${language}${richParam}&timeZone=Asia/Tokyo`
       )
       assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
       assert.ok(
@@ -531,6 +531,57 @@ test('rich framebuffer: rounded-rect today in cell, no rules, dimmed weekends', 
   assert.equal(new DataView(png.buffer, png.byteOffset).getUint32(16), 10)
 })
 
+test('widget weekday header: thin strokes survive, weekdays not dimmed', () => {
+  // 0.6.35 device report: at 13px the Light atlas thin horizontal
+  // strokes (Tue/Thu T bar, Fri F bar, i stem) fell between bilinear
+  // sample points and looked clipped or weekend-dimmed. The widget
+  // weekday row now uses area-average sampling. Pin by pixels for
+  // both languages and all three week starts: weekend columns cap
+  // at the weekend intensity, weekday columns stay clearly brighter,
+  // and the English top-stroke band carries real ink.
+  for (const language of ['en', 'ja']) {
+    for (const weekStart of [0, 1, 6]) {
+      const fb = renderRichWidgetFramebuffer({
+        year: 2027, month: 1,
+        today: { year: 2027, month: 1, day: 2 },
+        language, weekStart,
+      })
+      for (let columnIndex = 0; columnIndex < 7; columnIndex++) {
+        const dow = (weekStart + columnIndex) % 7
+        const weekend = dow === 0 || dow === 6
+        let max = 0
+        let topInk = 0
+        const x0 = Math.floor((columnIndex * 200) / 7)
+        const x1 = Math.floor(((columnIndex + 1) * 200) / 7)
+        for (let y = 0; y < 30; y++) {
+          for (let x = x0; x < x1; x++) {
+            const value = fb[y * 200 + x]
+            if (value > max) max = value
+            if (y <= 13) topInk += value
+          }
+        }
+        const label = `${language} weekStart=${weekStart} dow=${dow}`
+        if (weekend) {
+          assert.ok(max <= RICH_WEEKEND_INTENSITY, `${label} weekend max ${max}`)
+          assert.ok(max > 50, `${label} weekend still visible ${max}`)
+        } else {
+          assert.ok(max >= 170, `${label} weekday max ${max}`)
+        }
+        if (language === 'en' && !weekend) {
+          // Top bars of T/F and capitals reach y<=13 with real ink;
+          // the pre-0.6.35 sampling left Tue/Thu/Fri near-empty here.
+          assert.ok(topInk >= 800, `${label} top ink ${topInk}`)
+        }
+      }
+    }
+  }
+  // Backend weekday row uses the same area sampling.
+  const backendRich = readText('../backend/rich-widget.mjs')
+  assert.ok(backendRich.includes('sampleGlyphArea'))
+  const richSource = readText('../src/rich-calendar.ts')
+  assert.ok(richSource.includes('weekdayAreaSample: true'))
+})
+
 test('widget manifest and layout: no rich config, image containers, defaultData', () => {
   const manifest = readJson('../public/widget/manifest.json')
   assert.deepEqual(manifest.config.language.enum, ['en', 'ja'])
@@ -548,7 +599,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.34'])
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.35'])
   // Rich toggle removed (0.6.34): no rich config or query. The app
   // still mirrors the legacy key as '1' for the previous widget.
   assert.ok(!('rich' in manifest.config))
@@ -562,7 +613,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   // calendar columns with no image fields; live data replaces it
   // on the first fetch (0.6.34 rich-always shape).
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.34')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.35')
   assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -669,7 +720,7 @@ test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.34')
+  assert.equal(app.version, '0.6.35')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)

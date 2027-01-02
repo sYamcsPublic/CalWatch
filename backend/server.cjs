@@ -15,7 +15,7 @@
 // エンドポイント:
 //   GET /calendar            … 今月（timeZone指定がなければAsia/Tokyo）のカレンダー
 //   GET /calendar?year=2026&month=12 … 指定月のカレンダー
-//   表示設定: ?api=3&appVersion=0.6.34&language=en|ja&weekStart=0|1|6&timeZone=IANA名
+//   表示設定: ?api=3&appVersion=0.6.35&language=en|ja&weekStart=0|1|6&timeZone=IANA名
 //   （未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 //   時刻はその現地時間で生成する、0.6.26）
 //

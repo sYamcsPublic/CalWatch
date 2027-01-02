@@ -105,8 +105,34 @@ function sampleGlyph(pixels, glyph, u, v) {
   return top * (1 - fy) + bottom * fy
 }
 
+// 0.6.35: 出力1ピクセルが覆うアトラス範囲の面積平均を取る。
+// 従来の画素中心1点の双線形サンプリングでは、Lightアトラスを
+// 13pxへ縮小したとき細い横画（Tue/ThuのT・FriのFの上棒）や
+// iの茎がサンプル点の間へ落ち、切れたり薄暗く見えた。曜日行
+// だけに使い、日付数字は従来の双線形のまま（ピーク輝度維持）。
+function sampleGlyphArea(pixels, glyph, u0, v0, u1, v1) {
+  const x0 = Math.max(0, Math.floor(u0))
+  const x1 = Math.min(glyph.w - 1, Math.ceil(u1) - 1)
+  const y0 = Math.max(0, Math.floor(v0))
+  const y1 = Math.min(glyph.h - 1, Math.ceil(v1) - 1)
+  let sum = 0
+  let area = 0
+  for (let y = y0; y <= y1; y++) {
+    const wy = Math.min(v1, y + 1) - Math.max(v0, y)
+    if (wy <= 0) continue
+    for (let x = x0; x <= x1; x++) {
+      const wx = Math.min(u1, x + 1) - Math.max(u0, x)
+      if (wx <= 0) continue
+      sum += pixels[y * glyph.w + x] * wx * wy
+      area += wx * wy
+    }
+  }
+  return area > 0 ? sum / area : 0
+}
+
 function drawAtlasTextLine(
-  fb, width, height, text, centerX, baselineY, fontSizePx, intensity = 255
+  fb, width, height, text, centerX, baselineY, fontSizePx, intensity = 255,
+  areaSample = false
 ) {
   const widthEm = atlasTextWidthEm(text)
   const scale = fontSizePx / ATLAS_SIZE
@@ -125,10 +151,20 @@ function drawAtlasTextLine(
       const endY = Math.min(height - 1, Math.ceil(destY + destH))
       for (let y = startY; y <= endY; y++) {
         for (let x = startX; x <= endX; x++) {
-          const u = (x + 0.5 - destX) / scale - 0.5
-          const v = (y + 0.5 - destY) / scale - 0.5
-          if (u < -0.5 || v < -0.5 || u > glyph.w - 0.5 || v > glyph.h - 0.5) continue
-          const ink = Math.round((sampleGlyph(pixels, glyph, u, v) * intensity) / 255)
+          let sampled
+          if (areaSample) {
+            const u0 = (x - destX) / scale
+            const v0 = (y - destY) / scale
+            sampled = sampleGlyphArea(
+              pixels, glyph, u0, v0, u0 + 1 / scale, v0 + 1 / scale
+            )
+          } else {
+            const u = (x + 0.5 - destX) / scale - 0.5
+            const v = (y + 0.5 - destY) / scale - 0.5
+            if (u < -0.5 || v < -0.5 || u > glyph.w - 0.5 || v > glyph.h - 0.5) continue
+            sampled = sampleGlyph(pixels, glyph, u, v)
+          }
+          const ink = Math.round((sampled * intensity) / 255)
           const index = y * width + x
           if (ink > fb[index]) fb[index] = ink
         }
@@ -299,7 +335,8 @@ export function renderRichWidgetFramebuffer(input) {
       input.language === 'ja'
         ? metrics.weekdayFontPxJa
         : metrics.weekdayFontPx,
-      weekend ? RICH_WEEKEND_INTENSITY : 255
+      weekend ? RICH_WEEKEND_INTENSITY : 255,
+      true // 曜日行だけ面積平均（0.6.35、細い横画の欠け対策）
     )
   }
 
