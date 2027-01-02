@@ -343,7 +343,7 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
     for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
       const { data, bytes } = await fetchCalendar(
-        `year=2026&month=12&api=3&appVersion=0.6.37&language=${language}${richParam}&timeZone=Asia/Tokyo`
+        `year=2026&month=12&api=3&appVersion=0.6.38&language=${language}${richParam}&timeZone=Asia/Tokyo`
       )
       assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
       assert.ok(
@@ -639,6 +639,221 @@ test('widget weekday header: thin strokes survive, weekdays not dimmed', () => {
   assert.ok(richSource.includes('weekdayAreaSample: true'))
 })
 
+test('widget today marker: widened box clears two-digit days', () => {
+  // 0.6.38: the widget today box half-width 13 -> 13.5px and the
+  // day-digit baseline 20 -> 21 (digit ink sat about 1.5px above
+  // the cell/marker center). Measured before: two-digit ink left
+  // only about 0.8-1.8px to the frame inner edge; no overlap, but
+  // cramped in the preview. Pin for every day of a 31-day month
+  // and all week starts: no marker/digit overlap, clearance on
+  // both sides, digit vertically centered, marker ink inside the
+  // canvas and clear of neighbouring digits/rows.
+  const richSource = readText('../src/rich-calendar.ts')
+  assert.ok(richSource.includes('todayBoxHalfWidth: 13.5'))
+  assert.ok(richSource.includes('dayBaselineOffset: 21'))
+  const backendRich = readText('../backend/rich-widget.mjs')
+  assert.ok(backendRich.includes('todayBoxHalfWidth: 13.5'))
+  assert.ok(backendRich.includes('dayBaselineOffset: 21'))
+  // Plugin marker unchanged (half-width 18).
+  assert.ok(richSource.includes('todayBoxHalfWidth: 18'))
+  for (const weekStart of [0, 1, 6]) {
+    const base = { year: 2027, month: 1, language: 'en', weekStart }
+    const noToday = renderRichWidgetFramebuffer({
+      ...base, today: { year: 2027, month: 2, day: 1 },
+    })
+    const firstDay = new Date(2027, 0, 1).getDay()
+    const offset = (firstDay - weekStart + 7) % 7
+    for (let day = 1; day <= 31; day++) {
+      const fb = renderRichWidgetFramebuffer({
+        ...base, today: { year: 2027, month: 1, day },
+      })
+      const cell = offset + day - 1
+      const column = cell % 7
+      const row = Math.floor(cell / 7)
+      const centerX = column * (200 / 7) + 100 / 7
+      const cellTop = 35 + row * 27
+      const cellCenterY = cellTop + 13.5
+      // Digit ink bbox from the no-today rendering, inside the cell.
+      let minX = 200, maxX = -1, minY = 200, maxY = -1
+      for (let y = cellTop; y < cellTop + 27; y++) {
+        for (let x = Math.floor(column * (200 / 7));
+             x < Math.ceil((column + 1) * (200 / 7)); x++) {
+          if (noToday[y * 200 + x] > 0) {
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x)
+            minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+          }
+        }
+      }
+      const label = `weekStart=${weekStart} day=${day}`
+      assert.ok(maxX >= 0, `${label} digit ink`)
+      // Clearance to the frame inner ink edge (nominal half-width
+      // 13.5, frame coverage extends about 1.25px each side of the
+      // nominal edge, so the inner ink edge is at 12.25).
+      assert.ok(minX - (centerX - 12.25) >= 0.35,
+        `${label} left clearance ${minX - (centerX - 12.25)}`)
+      assert.ok((centerX + 12.25) - (maxX + 1) >= 0.35,
+        `${label} right clearance ${(centerX + 12.25) - (maxX + 1)}`)
+      // Digit ink vertically centered in the cell (within 1px).
+      const digitCenterY = (minY + maxY + 1) / 2
+      assert.ok(Math.abs(digitCenterY - cellCenterY) <= 1,
+        `${label} digit centerY ${digitCenterY} vs ${cellCenterY}`)
+      // Marker diff pixels: inside the canvas, no overlap with
+      // digit ink on weekdays (weekend digits brighten when they
+      // become today, so coincidence there is the digit itself),
+      // and clear of ink outside this cell (neighbours/rows).
+      const dow = (weekStart + column) % 7
+      const weekend = dow === 0 || dow === 6
+      for (let y = 0; y < 200; y++) {
+        for (let x = 0; x < 200; x++) {
+          const index = y * 200 + x
+          if (fb[index] === noToday[index]) continue
+          assert.ok(x >= 0 && x < 200 && y >= 0 && y < 200, label)
+          if (!weekend) {
+            assert.equal(noToday[index], 0,
+              `${label} marker overlaps digit at ${x},${y}`)
+          }
+          const inCell = y >= cellTop && y < cellTop + 27 &&
+            x >= Math.floor(column * (200 / 7)) &&
+            x < Math.ceil((column + 1) * (200 / 7))
+          if (!inCell) {
+            // Antialiasing may cross the cell edge by a pixel, but
+            // must stay clear of neighbouring ink.
+            assert.equal(noToday[index], 0,
+              `${label} marker reaches neighbour ink at ${x},${y}`)
+            assert.ok(Math.abs(x - centerX) <= 15,
+              `${label} marker x extent ${x}`)
+            assert.ok(Math.abs(y + 0.5 - cellCenterY) <= 13,
+              `${label} marker y extent ${y}`)
+          }
+        }
+      }
+    }
+  }
+})
+
+test('assumed today 2027-01-22: marker on the 22nd, widget and plugin', () => {
+  // Visual-check fixture requested for device trial: pretend
+  // today is Friday 22 Jan 2027 and pin the whole expression --
+  // month line, weekday header, and the today marker landing on
+  // the two-digit 22 without touching the digits -- on both the
+  // widget image (card/expanded share it) and the plugin.
+  assert.equal(new Date(2027, 0, 22).getDay(), 5) // Friday
+  assert.equal(formatMonthLine(2027, 1, 'en'), 'Jan 2027')
+  assert.equal(formatMonthLine(2027, 1, 'ja'), '令和9年1月')
+  assert.equal(weekdayLabel(5, 'en'), 'Fri')
+  assert.equal(weekdayLabel(5, 'ja'), '金')
+  const today = { year: 2027, month: 1, day: 22 }
+  // Jan 2027, Sunday week start: the 1st is a Friday (offset 5),
+  // so the 22nd is column 5 (Fri), row 3 on both surfaces.
+  const surfaces = [
+    {
+      name: 'widget', width: 200, height: 200,
+      columnPitch: 200 / 7, firstRowTop: 35, rowHeight: 27,
+      render: (input) => renderRichWidgetFramebuffer(input),
+    },
+    {
+      name: 'plugin', width: RICH_CANVAS.width, height: RICH_CANVAS.height,
+      columnPitch: 46, firstRowTop: 56, rowHeight: 28,
+      render: (input) => renderRichCalendarFramebuffer(input),
+    },
+  ]
+  for (const surface of surfaces) {
+    for (const language of ['en', 'ja']) {
+      const base = { year: 2027, month: 1, language, weekStart: 0 }
+      const fb = surface.render({ ...base, today })
+      const noToday = surface.render({
+        ...base, today: { year: 2027, month: 2, day: 22 },
+      })
+      const label = `${surface.name} ${language} 2027-01-22`
+      const column = 5
+      const row = 3
+      const centerX = column * surface.columnPitch + surface.columnPitch / 2
+      const cellTop = surface.firstRowTop + row * surface.rowHeight
+      const cellCenterY = cellTop + surface.rowHeight / 2
+      // Digit ink of the 22 from the no-today rendering.
+      let minX = surface.width, maxX = -1, minY = surface.height, maxY = -1
+      for (let y = cellTop; y < cellTop + surface.rowHeight; y++) {
+        for (let x = Math.floor(column * surface.columnPitch);
+             x < Math.ceil((column + 1) * surface.columnPitch); x++) {
+          if (noToday[y * surface.width + x] > 0) {
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x)
+            minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+          }
+        }
+      }
+      assert.ok(maxX > minX, `${label} two-digit ink`)
+      // Marker diff (Friday digit is already full brightness, so
+      // the diff is the marker alone): present, centered on the
+      // 22nd's cell, and never overlapping the digit ink.
+      let diffCount = 0
+      let diffMinX = surface.width, diffMaxX = -1
+      let diffMinY = surface.height, diffMaxY = -1
+      for (let y = 0; y < surface.height; y++) {
+        for (let x = 0; x < surface.width; x++) {
+          const index = y * surface.width + x
+          if (fb[index] === noToday[index]) continue
+          diffCount++
+          diffMinX = Math.min(diffMinX, x); diffMaxX = Math.max(diffMaxX, x)
+          diffMinY = Math.min(diffMinY, y); diffMaxY = Math.max(diffMaxY, y)
+          assert.equal(noToday[index], 0,
+            `${label} marker overlaps ink at ${x},${y}`)
+        }
+      }
+      assert.ok(diffCount > 50, `${label} marker pixels ${diffCount}`)
+      assert.ok(Math.abs((diffMinX + diffMaxX + 1) / 2 - centerX) <= 1,
+        `${label} marker centerX ${(diffMinX + diffMaxX + 1) / 2} vs ${centerX}`)
+      assert.ok(Math.abs((diffMinY + diffMaxY + 1) / 2 - cellCenterY) <= 1,
+        `${label} marker centerY ${(diffMinY + diffMaxY + 1) / 2} vs ${cellCenterY}`)
+      // Digits sit inside the marker frame with clearance.
+      assert.ok(minX > diffMinX && maxX < diffMaxX,
+        `${label} digit x ${minX}-${maxX} inside marker ${diffMinX}-${diffMaxX}`)
+      assert.ok(minY > diffMinY && maxY < diffMaxY,
+        `${label} digit y ${minY}-${maxY} inside marker ${diffMinY}-${diffMaxY}`)
+    }
+  }
+  // Weekday header pixels for the same fixture: Fri column is a
+  // weekday (bright), Sun/Sat columns stay weekend-dimmed, on the
+  // widget image; the plugin month line carries ink at the top.
+  const widget = renderRichWidgetFramebuffer({
+    year: 2027, month: 1, today, language: 'en', weekStart: 0,
+  })
+  const columnMax = (column) => {
+    let max = 0
+    for (let y = 0; y < 30; y++) {
+      for (let x = Math.floor(column * 200 / 7);
+           x < Math.floor((column + 1) * 200 / 7); x++) {
+        max = Math.max(max, widget[y * 200 + x])
+      }
+    }
+    return max
+  }
+  assert.ok(columnMax(5) >= 170, `Fri header max ${columnMax(5)}`)
+  assert.ok(columnMax(0) <= RICH_WEEKEND_INTENSITY, 'Sun dimmed')
+  assert.ok(columnMax(6) <= RICH_WEEKEND_INTENSITY, 'Sat dimmed')
+  const plugin = renderRichCalendarFramebuffer({
+    year: 2027, month: 1, today, language: 'en', weekStart: 0,
+  })
+  let monthInk = 0
+  for (let y = 0; y < 30; y++) {
+    for (let x = 0; x < RICH_CANVAS.width; x++) {
+      monthInk += plugin[y * RICH_CANVAS.width + x]
+    }
+  }
+  assert.ok(monthInk > 0, 'plugin month line ink')
+  // Backend tiles for the same assumed date are byte-identical
+  // to the src widget rendering (live response path).
+  const srcTiles = renderRichWidgetTiles({
+    year: 2027, month: 1, today, language: 'en', weekStart: 0,
+  })
+  const backendTiles = backendRichTilePngs({
+    year: 2027, month: 1, today, language: 'en', weekStart: 0,
+    weekdayLabels: WEEKDAY_EN,
+  })
+  for (let i = 0; i < 4; i++) {
+    assert.deepEqual(backendTiles[i], srcTiles[i].png, `tile ${i}`)
+  }
+})
+
 test('widget manifest and layout: no rich config, image containers, defaultData', () => {
   const manifest = readJson('../public/widget/manifest.json')
   assert.deepEqual(manifest.config.language.enum, ['en', 'ja'])
@@ -656,7 +871,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.37'])
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.38'])
   // Rich toggle removed (0.6.34): no rich config or query. The app
   // still mirrors the legacy key as '1' for the previous widget.
   assert.ok(!('rich' in manifest.config))
@@ -666,13 +881,13 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   assert.ok(main.includes('WIDGET_APP_VERSION_KEY, APP_VERSION'))
   assert.ok(main.includes("WIDGET_RICH_KEY, '1'"))
   assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
-  // defaultData is the app preview sample (0.6.37): the fixed
+  // defaultData is the app preview sample (0.6.38): the fixed
   // Dec 2026 rich calendar (month text, empty plain columns, and
   // the rich0-rich3 image tiles), so the preview shows the same
   // calendar as live data instead of the month line alone. Live
   // data replaces it on the first fetch.
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.37')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.38')
   assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -686,7 +901,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   for (let i = 0; i < 4; i++) {
     assert.equal(manifest.bindings[`rich${i}`].from, `data.rich${i}`)
     assert.equal(manifest.data.responseMap[`rich${i}`], `$.rich${i}`)
-    // Preview sample tiles are present (0.6.37) and are real
+    // Preview sample tiles are present (0.6.38) and are real
     // 100x100 PNGs, matching the layout image containers.
     const png = Buffer.from(manifest.defaultData.response[`rich${i}`], 'base64')
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
@@ -801,7 +1016,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
 })
 
 test('widget preview defaultData matches the live rich rendering', async () => {
-  // 0.6.37: the Even app preview (manifest defaultData) shows the
+  // 0.6.38: the Even app preview (manifest defaultData) shows the
   // current rich calendar on both the card and the expanded view
   // (shared rich0-rich3 tiles), not just the month line. The
   // sample is fixed: Mon, 28 Dec 2026 16:24, English, Sunday week
@@ -831,7 +1046,7 @@ test('widget preview defaultData matches the live rich rendering', async () => {
   // headerExpanded carries the real current time, so only its
   // fixed sample value is pinned, in the manifest test above.)
   const live = await fetchCalendar(
-    'year=2026&month=12&api=3&appVersion=0.6.37&language=en&weekStart=0&timeZone=Asia/Tokyo'
+    'year=2026&month=12&api=3&appVersion=0.6.38&language=en&weekStart=0&timeZone=Asia/Tokyo'
   )
   assert.deepEqual(Object.keys(preview), Object.keys(live.data))
   assert.equal(preview.header, live.data.header)
@@ -849,7 +1064,7 @@ test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.37')
+  assert.equal(app.version, '0.6.38')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)

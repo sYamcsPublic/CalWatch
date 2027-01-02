@@ -3,7 +3,7 @@
 // デプロイ: npx wrangler deploy（要 Cloudflare ログイン）
 // エンドポイント: GET /calendar / GET /calendar?year=2026&month=12
 // 表示設定はウィジェット config からクエリで渡る
-// （?api=3&appVersion=0.6.37&language=en|ja&weekStart=0|1|6&timeZone=IANA名、
+// （?api=3&appVersion=0.6.38&language=en|ja&weekStart=0|1|6&timeZone=IANA名、
 // 未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 // 時刻はその現地時間で生成する、0.6.26）。
 

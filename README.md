@@ -11,7 +11,7 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
 
 - Display name: `Cal Watch`
 - Package ID: `com.syamcs.calwatch`
-- Current version: `0.6.37` (Beta)
+- Current version: `0.6.38` (Beta)
 - No account or calendar-service sign-in is required. The app only shows
   the calendar itself; it does not read your schedule.
 - Requires Even Realities App 2.5.0 or later (for the dashboard widget).
@@ -25,6 +25,19 @@ Cal Watch は Even G2 向けの月間カレンダーです。今日の予定だ�
   取得し、表示設定（言語・週開始・タイムゾーン名）だけをクエリで
   送ります。予定や個人情報は収集しません。初回インストール直後は
   アプリを一度開くまでウィジェットはAsia/Tokyo既定で表示されます。
+- 0.6.38: widget today-marker widening. On the 200x200 widget
+  image the rounded-rectangle box around a two-digit today left
+  only about 0.8-1.8px between the digit ink and the frame
+  (measured; no overlap, but cramped in the app preview). The
+  widget marker half-width goes 13 to 13.5px (about 0.5px more
+  clearance each side, still inside the cell, no interference
+  with neighbouring digits or rows), and the widget day-digit
+  baseline moves down 1px so the digit ink center matches the
+  cell/marker center (it sat about 1.5px high). Plugin marker,
+  digit size, month/weekday lines, weekend dimming, and menu
+  order are unchanged. Backend: only `api=3` tiles change;
+  undeclared (published 0.6.29) and `api=2` responses are
+  unchanged. Preview sample regenerated.
 - 0.6.37: date-line centering fix. Costing every digit at 11.5px
   (0.6.18, to keep the start position fixed) overestimated lines
   full of narrow `1` glyphs (actual width about 8px) and shifted
@@ -373,7 +386,7 @@ The Even app fetches widget data from a small Cloudflare Workers endpoint:
 
 ```text
 GET https://calwatch-backend.syamcspublic.workers.dev/calendar
-    ?api=3&appVersion=0.6.37&language=en|ja&weekStart=0|1|6
+    ?api=3&appVersion=0.6.38&language=en|ja&weekStart=0|1|6
     &timeZone=America/New_York
 ```
 
@@ -488,7 +501,7 @@ npm run build
 npx wrangler deploy
 evenhub pack app.json dist -o calwatch.ehpk --sdk-ver 0.0.16
 evenhub upload calwatch.ehpk -m "Describe the change in English"
-evenhub promote 0.6.37 --to beta --package-id com.syamcs.calwatch
+evenhub promote 0.6.38 --to beta --package-id com.syamcs.calwatch
 ```
 
 Notes:

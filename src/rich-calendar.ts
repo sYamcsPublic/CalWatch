@@ -429,11 +429,14 @@ const WIDGET_METRICS: RichMetrics = {
   firstRowTop: 35,
   rowHeight: 27,
   dayFontPx: 20,
-  dayBaselineOffset: 20,
-  // セル約28.6×27pxに対し角丸四角は26×22px・角半径5px
-  // （左右約1.3px・上下2.5pxの余白）。2桁数字（送り幅約22.9px）
-  // が内側に収まる。
-  todayBoxHalfWidth: 13,
+  // 0.6.38: baseline20では数字インク（高さ15px）の中心がセル
+  // 中心より約1.5px上に寄っていたため21へ（インク中心が
+  // セル・マーカー中心とほぼ一致）。
+  dayBaselineOffset: 21,
+  // セル約28.6×27pxに対し角丸四角は27×22px・角半径5px
+  // （0.6.38で半幅13→13.5px。2桁数字との左右余白は
+  // 約0.8〜1.8px→約1.3〜2.3px、セル端まで約0.8px）。
+  todayBoxHalfWidth: 13.5,
   todayBoxHalfHeight: 11,
   todayBoxRadius: 5,
 }

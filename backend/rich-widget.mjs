@@ -47,8 +47,10 @@ const WIDGET_METRICS = {
   firstRowTop: 35,
   rowHeight: 27,
   dayFontPx: 20,
-  dayBaselineOffset: 20,
-  todayBoxHalfWidth: 13,
+  // 0.6.38: 数字baselineを1px下げてセル中心へ（srcと一致）。
+  dayBaselineOffset: 21,
+  // 0.6.38: 今日マーカー半幅13→13.5px（srcと一致）。
+  todayBoxHalfWidth: 13.5,
   todayBoxHalfHeight: 11,
   todayBoxRadius: 5,
 }
