@@ -295,7 +295,7 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
     for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
       const { data, bytes } = await fetchCalendar(
-        `year=2026&month=12&api=3&appVersion=0.6.35&language=${language}${richParam}&timeZone=Asia/Tokyo`
+        `year=2026&month=12&api=3&appVersion=0.6.36&language=${language}${richParam}&timeZone=Asia/Tokyo`
       )
       assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
       assert.ok(
@@ -599,7 +599,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.35'])
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.36'])
   // Rich toggle removed (0.6.34): no rich config or query. The app
   // still mirrors the legacy key as '1' for the previous widget.
   assert.ok(!('rich' in manifest.config))
@@ -609,11 +609,13 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   assert.ok(main.includes('WIDGET_APP_VERSION_KEY, APP_VERSION'))
   assert.ok(main.includes("WIDGET_RICH_KEY, '1'"))
   assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
-  // defaultData carries the month text (Dec 2026) and empty
-  // calendar columns with no image fields; live data replaces it
-  // on the first fetch (0.6.34 rich-always shape).
+  // defaultData is the app preview sample (0.6.36): the fixed
+  // Dec 2026 rich calendar (month text, empty plain columns, and
+  // the rich0-rich3 image tiles), so the preview shows the same
+  // calendar as live data instead of the month line alone. Live
+  // data replaces it on the first fetch.
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.35')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.36')
   assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -627,10 +629,27 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   for (let i = 0; i < 4; i++) {
     assert.equal(manifest.bindings[`rich${i}`].from, `data.rich${i}`)
     assert.equal(manifest.data.responseMap[`rich${i}`], `$.rich${i}`)
-    assert.ok(
-      !(`rich${i}` in manifest.defaultData.response),
-      `defaultData rich${i} must be omitted`
-    )
+    // Preview sample tiles are present (0.6.36) and are real
+    // 100x100 PNGs, matching the layout image containers.
+    const png = Buffer.from(manifest.defaultData.response[`rich${i}`], 'base64')
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
+    const view = new DataView(png.buffer, png.byteOffset)
+    assert.equal(view.getUint32(16), 100)
+    assert.equal(view.getUint32(20), 100)
+  }
+  // The preview response stays far below the 256KB widget limit,
+  // and every response field is bound and mapped (no extras).
+  const previewBytes = Buffer.byteLength(
+    JSON.stringify(manifest.defaultData.response)
+  )
+  assert.ok(previewBytes < 256 * 1024, `preview ${previewBytes} bytes`)
+  assert.deepEqual(
+    Object.keys(manifest.defaultData.response).sort(),
+    Object.keys(manifest.data.responseMap).sort()
+  )
+  for (const name of Object.keys(manifest.defaultData.response)) {
+    assert.equal(manifest.bindings[name].from, `data.${name}`)
+    assert.equal(manifest.data.responseMap[name], `$.${name}`)
   }
   const layout = readJson('../public/widget/layout.json')
   const expectedImageX = { card: 76, expanded: 188 }
@@ -675,6 +694,14 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
     const zOrders = [...layout[view].textObject, ...layout[view].imageObject]
       .map((object) => object.zOrderIndex)
     assert.equal(new Set(zOrders).size, 12)
+    // Initial text content stays within the documented 32-byte
+    // limit (all empty here; data arrives via bindings).
+    for (const text of layout[view].textObject) {
+      assert.ok(
+        Buffer.byteLength(text.content) <= 32,
+        `${view} ${text.containerName} initial content`
+      )
+    }
     // Header keeps the highest text zOrder; in expanded view the
     // wide month column keeps the lowest (relative text order is
     // unchanged from 0.6.32, only the group moved below images).
@@ -716,11 +743,56 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   assert.equal(RICH_WIDGET_CANVAS.expandedY, 74)
 })
 
+test('widget preview defaultData matches the live rich rendering', async () => {
+  // 0.6.36: the Even app preview (manifest defaultData) shows the
+  // current rich calendar on both the card and the expanded view
+  // (shared rich0-rich3 tiles), not just the month line. The
+  // sample is fixed: Mon, 28 Dec 2026 16:24, English, Sunday week
+  // start, no personal data. Regenerate with
+  // scripts/generate-widget-preview.mjs after rendering changes.
+  const manifest = readJson('../public/widget/manifest.json')
+  const preview = manifest.defaultData.response
+  // Tiles are byte-identical to the backend generation path the
+  // live api=3 response uses, for the fixed sample date (today
+  // boxed on the 28th, dimmed weekends, Light weekday header).
+  const expectedTiles = backendRichTilePngs({
+    year: 2026,
+    month: 12,
+    today: { year: 2026, month: 12, day: 28 },
+    language: 'en',
+    weekStart: 0,
+    weekdayLabels: [0, 1, 2, 3, 4, 5, 6].map((dow) =>
+      weekdayLabel(dow, 'en')
+    ),
+  }).map((png) => Buffer.from(png).toString('base64'))
+  for (let i = 0; i < 4; i++) {
+    assert.equal(preview[`rich${i}`], expectedTiles[i], `rich${i}`)
+  }
+  // Text fields match the live api=3 response shape for the same
+  // month/language: month text on card header and expanded ecol3,
+  // plain calendar columns empty, same field set. (The live
+  // headerExpanded carries the real current time, so only its
+  // fixed sample value is pinned, in the manifest test above.)
+  const live = await fetchCalendar(
+    'year=2026&month=12&api=3&appVersion=0.6.36&language=en&weekStart=0&timeZone=Asia/Tokyo'
+  )
+  assert.deepEqual(Object.keys(preview), Object.keys(live.data))
+  assert.equal(preview.header, live.data.header)
+  assert.equal(preview.ecol3, live.data.ecol3)
+  for (const name of [
+    'col0', 'col1', 'col2', 'col3', 'col4', 'col5', 'col6',
+    'ecol0', 'ecol1', 'ecol2', 'ecol4', 'ecol5', 'ecol6',
+  ]) {
+    assert.equal(preview[name], live.data[name], name)
+  }
+  assert.ok(live.bytes < 256 * 1024, `live response ${live.bytes} bytes`)
+})
+
 test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.35')
+  assert.equal(app.version, '0.6.36')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)
