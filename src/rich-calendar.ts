@@ -400,7 +400,11 @@ const PLUGIN_METRICS: RichMetrics = {
   firstRowTop: 56,
   rowHeight: 28,
   dayFontPx: 20,
-  dayBaselineOffset: 20,
+  // 0.6.40: baseline20では数字インク（高さ15px）がマーカー内で
+  // 上寄りだった（22日実測: インクy145-159、マーカーy142-165で
+  // 上余白約1px・下余白約4px）。21.5へ下げて上下とも約2.5pxに
+  // そろえた（ウィジェットは0.6.38調整済みで上下とも約3px）。
+  dayBaselineOffset: 21.5,
   // セル46×28pxに対し角丸四角は36×22px・角半径5px。20pxの
   // 2桁数字（送り幅約22.9px）に対して左右約6.5pxの余白。
   todayBoxHalfWidth: 18,

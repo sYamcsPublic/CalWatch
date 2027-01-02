@@ -360,7 +360,7 @@ test('widget response size: api=3 rich-always under 256KB, month as text', async
   for (const [language, month] of [['en', 'Dec 2026'], ['ja', '令和8年12月']]) {
     for (const richParam of ['', '&rich=0', '&rich=1', '&rich=yes']) {
       const { data, bytes } = await fetchCalendar(
-        `year=2026&month=12&api=3&appVersion=0.6.39&language=${language}${richParam}&timeZone=Asia/Tokyo`
+        `year=2026&month=12&api=3&appVersion=0.6.40&language=${language}${richParam}&timeZone=Asia/Tokyo`
       )
       assert.ok(bytes < 256 * 1024, `${language}${richParam} response ${bytes} bytes`)
       assert.ok(
@@ -525,7 +525,10 @@ test('rich framebuffer: rounded-rect today in cell, no rules, dimmed weekends', 
   // Corner pixel of the cell stays black (rounded, not square, and
   // not an ellipse touching the cell middle rows only).
   assert.equal(en[(cellY + 3) * RICH_CANVAS.width + (cellX + 5)], 0)
-  assert.equal(en[(cellY + 14) * RICH_CANVAS.width + (cellX + 23)], 0)
+  // Interior is not filled: a point inside the frame left of the
+  // digit stays black (the digit itself now covers the cell
+  // center row after the 0.6.40 baseline shift).
+  assert.equal(en[(cellY + 14) * RICH_CANVAS.width + (cellX + 10)], 0)
   // No rules: the old weekday rule row (y=58) and column rules are
   // gone; a point on the old rule away from glyphs stays black.
   assert.equal(en[58 * RICH_CANVAS.width + 10], 0)
@@ -826,6 +829,16 @@ test('assumed today 2027-01-22: marker on the 22nd, widget and plugin', () => {
         `${label} digit x ${minX}-${maxX} inside marker ${diffMinX}-${diffMaxX}`)
       assert.ok(minY > diffMinY && maxY < diffMaxY,
         `${label} digit y ${minY}-${maxY} inside marker ${diffMinY}-${diffMaxY}`)
+      // Vertical margins inside the frame are balanced (0.6.40:
+      // the plugin digit sat high, about 1px top / 4px bottom for
+      // the 22nd; baseline 20 -> 21.5 makes both about 2.5px.
+      // The widget was already balanced at about 3px each).
+      const topMargin = minY - diffMinY
+      const bottomMargin = diffMaxY - maxY
+      assert.ok(Math.abs(topMargin - bottomMargin) <= 1,
+        `${label} margins top ${topMargin} bottom ${bottomMargin}`)
+      assert.ok(topMargin >= 2 && bottomMargin >= 2,
+        `${label} margins top ${topMargin} bottom ${bottomMargin}`)
     }
   }
   // Weekday header pixels for the same fixture: Fri column is a
@@ -888,7 +901,17 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
     manifest.config.appVersion.source.localStorage,
     'calwatch.widget.appVersion'
   )
-  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.39'])
+  // Test view declaration (0.6.40) rides the same config route:
+  // only test=1 makes the backend pretend today is 22 Jan 2027.
+  assert.deepEqual(manifest.config.test.enum, ['0', '1'])
+  assert.equal(
+    manifest.config.test.source.localStorage,
+    'calwatch.widget.test'
+  )
+  assert.equal(manifest.config.test.required, false)
+  assert.equal(manifest.data.request.query.test.from, 'config.test')
+  assert.equal(manifest.defaultData.config.test, '0')
+  assert.deepEqual(manifest.config.appVersion.enum, ['0.6.40'])
   // Rich toggle removed (0.6.34): no rich config or query. The app
   // still mirrors the legacy key as '1' for the previous widget.
   assert.ok(!('rich' in manifest.config))
@@ -897,6 +920,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   assert.ok(main.includes('WIDGET_API_KEY, BACKEND_API_VERSION'))
   assert.ok(main.includes('WIDGET_APP_VERSION_KEY, APP_VERSION'))
   assert.ok(main.includes("WIDGET_RICH_KEY, '1'"))
+  assert.ok(main.includes('WIDGET_TEST_KEY, testMode ?'))
   assert.ok(!JSON.stringify(manifest).includes('dateFormat'))
   // defaultData is the app preview sample (0.6.38): the fixed
   // Dec 2026 rich calendar (month text, empty plain columns, and
@@ -904,7 +928,7 @@ test('widget manifest and layout: no rich config, image containers, defaultData'
   // calendar as live data instead of the month line alone. Live
   // data replaces it on the first fetch.
   assert.equal(manifest.defaultData.config.api, '3')
-  assert.equal(manifest.defaultData.config.appVersion, '0.6.39')
+  assert.equal(manifest.defaultData.config.appVersion, '0.6.40')
   assert.ok(!('rich' in manifest.defaultData.config))
   assert.equal(manifest.defaultData.config.language, 'en')
   assert.equal(manifest.defaultData.response.header.trim(), 'Dec 2026')
@@ -1063,7 +1087,7 @@ test('widget preview defaultData matches the live rich rendering', async () => {
   // headerExpanded carries the real current time, so only its
   // fixed sample value is pinned, in the manifest test above.)
   const live = await fetchCalendar(
-    'year=2026&month=12&api=3&appVersion=0.6.39&language=en&weekStart=0&timeZone=Asia/Tokyo'
+    'year=2026&month=12&api=3&appVersion=0.6.40&language=en&weekStart=0&timeZone=Asia/Tokyo'
   )
   assert.deepEqual(Object.keys(preview), Object.keys(live.data))
   assert.equal(preview.header, live.data.header)
@@ -1077,12 +1101,14 @@ test('widget preview defaultData matches the live rich rendering', async () => {
   assert.ok(live.bytes < 256 * 1024, `live response ${live.bytes} bytes`)
 })
 
-test('plugin test view: pretend today is 2027-01-22 (0.6.39)', () => {
-  // The glasses-menu Test item switches only the plugin to
+test('test view: pretend today is 2027-01-22, plugin and widget (0.6.40)', async () => {
+  // The glasses-menu Test item and the phone-screen toggle are
+  // linked (0.6.40): both switch the plugin and the widget to
   // Friday 22 Jan 2027 so the two-digit today marker can be
-  // checked on device. State is session-only (not saved), the
-  // clock keeps the real time, and the widget/backend are
-  // untouched.
+  // checked on device on every surface. State is session-only
+  // (not saved in settings; the widget mirror key is rewritten
+  // to 0 on startup), the clock keeps the real time, and only a
+  // request declaring test=1 gets the pretend date.
   assert.deepEqual({ ...TEST_TODAY }, { year: 2027, month: 1, day: 22 })
   assert.equal(TEST_TODAY_DOW, 5)
   assert.equal(
@@ -1106,19 +1132,102 @@ test('plugin test view: pretend today is 2027-01-22 (0.6.39)', () => {
     main.indexOf('MENU_ITEM_TEST) {'),
     main.indexOf('return\n  }\n\n  const textEvent')
   )
-  assert.ok(handler.includes('testMode = !testMode'))
-  assert.ok(handler.includes('today = getToday()'))
-  assert.ok(handler.includes('current = { year: today.year, month: today.month }'))
-  assert.ok(!handler.includes('saveSettings'))
+  assert.ok(handler.includes('void setTestMode(!testMode)'))
+  const setTest = main.slice(
+    main.indexOf('async function setTestMode'),
+    main.indexOf('async function saveSettings')
+  )
+  assert.ok(setTest.includes('testMode = on'))
+  assert.ok(setTest.includes('today = getToday()'))
+  assert.ok(setTest.includes('current = { year: today.year, month: today.month }'))
+  assert.ok(setTest.includes('phoneUi.updateTestMode(testMode)'))
+  assert.ok(setTest.includes('await saveSettings()'))
+  // Phone toggle is linked to the same state.
+  assert.ok(main.includes('onTestModeChange: (on: boolean) => {'))
+  assert.ok(main.includes('void setTestMode(on)'))
+  const phone = readText('../src/phone-ui.ts')
+  assert.ok(phone.includes('Test View (22 Jan 2027)'))
+  assert.ok(phone.includes('handlers.onTestModeChange(testInput.checked)'))
+  assert.ok(phone.includes('updateTestMode(on)'))
+  // Mirror key: written from the flag on every save, and startup
+  // saves with the flag off, so a stale 1 never survives reopening.
+  assert.ok(main.includes("WIDGET_TEST_KEY, testMode ? '1' : '0'"))
+  assert.ok(main.includes('let testMode = false'))
   assert.ok(!serializeSettings(DEFAULT_SETTINGS).includes('test'))
   assert.ok(!('testMode' in parseSettings('{"testMode":true}')))
+  // Backend: only api=3 with test=1 pretends. Month, expanded
+  // date line, and tiles all follow 22 Jan 2027; the clock keeps
+  // the real time (only the date part is pinned here).
+  const testEn = await fetchCalendar(
+    'api=3&appVersion=0.6.40&language=en&weekStart=0&timeZone=Asia/Tokyo&test=1'
+  )
+  assert.equal(testEn.data.header.trim(), 'Jan 2027')
+  assert.equal(testEn.data.ecol3.trim(), 'Jan 2027')
+  assert.match(testEn.data.headerExpanded.trim(),
+    /^Fri, 22 Jan 2027 \d{2}:\d{2}$/)
+  assert.ok(testEn.bytes < 256 * 1024, `test response ${testEn.bytes}`)
+  const expectedTiles = backendRichTilePngs({
+    year: 2027, month: 1, today: { year: 2027, month: 1, day: 22 },
+    language: 'en', weekStart: 0, weekdayLabels: WEEKDAY_EN,
+  }).map((png) => Buffer.from(png).toString('base64'))
+  for (let i = 0; i < 4; i++) {
+    assert.equal(testEn.data[`rich${i}`], expectedTiles[i], `rich${i}`)
+  }
+  const testJa = await fetchCalendar(
+    'api=3&language=ja&weekStart=0&timeZone=Asia/Tokyo&test=1'
+  )
+  assert.equal(testJa.data.header.trim(), '令和9年1月')
+  assert.match(testJa.data.headerExpanded.trim(),
+    /^2027\/1\/22\(金\)\d+:\d{2}$/)
+  // Even an explicit other year/month is overridden in test view.
+  const testForced = await fetchCalendar(
+    'year=2026&month=12&api=3&language=en&timeZone=Asia/Tokyo&test=1'
+  )
+  assert.equal(testForced.data.header.trim(), 'Jan 2027')
+  // No declaration, test=0, and invalid values: normal response,
+  // byte-identical to the same request without the parameter
+  // (same minute; retry once if the minute rolls over).
+  const normalQuery =
+    'year=2026&month=12&api=3&language=en&timeZone=Asia/Tokyo'
+  const normal = await fetchCalendar(normalQuery)
+  for (const suffix of ['&test=0', '&test=yes', '&test=2', '&test=']) {
+    const other = await fetchCalendar(normalQuery + suffix)
+    if (other.data.headerExpanded !== normal.data.headerExpanded) {
+      const retry = await fetchCalendar(normalQuery)
+      assert.deepEqual(other.data, retry.data, suffix)
+    } else {
+      assert.deepEqual(other.data, normal.data, suffix)
+    }
+  }
+  // Legacy and api=2 ignore test=1 entirely (unchanged fields
+  // and month), so published/old clients never see the pretend
+  // date even if the parameter somehow arrives.
+  const legacyTest = await fetchCalendar(
+    'year=2026&month=12&timeZone=Asia/Tokyo&test=1'
+  )
+  assert.equal(legacyTest.data.header.trim(), '2026/12')
+  assert.ok(!('rich0' in legacyTest.data))
+  const api2Test = await fetchCalendar(
+    'year=2026&month=12&api=2&language=en&timeZone=Asia/Tokyo&test=1'
+  )
+  assert.equal(api2Test.data.header.trim(), 'Dec 2026')
+  assert.ok(!('rich0' in api2Test.data))
+  // Backend sources carry the same gate (worker + local server).
+  for (const path of ['../backend/worker.js', '../backend/server.cjs']) {
+    const backend = readText(path)
+    assert.ok(
+      backend.includes("test: api >= 3 && searchParams.get('test') === '1'"),
+      path
+    )
+    assert.ok(backend.includes('const TEST_TODAY = { year: 2027, month: 1, day: 22 }'), path)
+  }
 })
 
 test('version carriers and listing text limits', () => {
   const app = readJson('../app.json')
   const pkg = readJson('../package.json')
   const lock = readJson('../package-lock.json')
-  assert.equal(app.version, '0.6.39')
+  assert.equal(app.version, '0.6.40')
   assert.equal(pkg.version, app.version)
   assert.equal(lock.version, app.version)
   assert.equal(lock.packages[''].version, app.version)

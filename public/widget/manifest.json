@@ -82,6 +82,9 @@
         },
         "timeZone": {
           "from": "config.timeZone"
+        },
+        "test": {
+          "from": "config.test"
         }
       }
     },
@@ -136,10 +139,11 @@
     },
     "config": {
       "api": "3",
-      "appVersion": "0.6.39",
+      "appVersion": "0.6.40",
       "language": "en",
       "weekStart": "0",
-      "timeZone": "Asia/Tokyo"
+      "timeZone": "Asia/Tokyo",
+      "test": "0"
     }
   },
   "layout": "layout.json",
@@ -162,7 +166,7 @@
       },
       "required": false,
       "enum": [
-        "0.6.39"
+        "0.6.40"
       ]
     },
     "language": {
@@ -194,6 +198,17 @@
         "localStorage": "calwatch.widget.timeZone"
       },
       "required": false
+    },
+    "test": {
+      "type": "string",
+      "source": {
+        "localStorage": "calwatch.widget.test"
+      },
+      "required": false,
+      "enum": [
+        "0",
+        "1"
+      ]
     }
   }
 }

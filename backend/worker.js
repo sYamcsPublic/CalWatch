@@ -3,7 +3,7 @@
 // デプロイ: npx wrangler deploy（要 Cloudflare ログイン）
 // エンドポイント: GET /calendar / GET /calendar?year=2026&month=12
 // 表示設定はウィジェット config からクエリで渡る
-// （?api=3&appVersion=0.6.38&language=en|ja&weekStart=0|1|6&timeZone=IANA名、
+// （?api=3&appVersion=0.6.40&language=en|ja&weekStart=0|1|6&timeZone=IANA名&test=0|1、
 // 未指定は既定値。timeZone はスマホのシステム設定で、「今日」と
 // 時刻はその現地時間で生成する、0.6.26）。
 
@@ -400,6 +400,11 @@ function parseDisplayOptions(searchParams) {
           : 'en',
     weekStart: [0, 1, 6].includes(weekStart) ? weekStart : 0,
     timeZone: parseTimeZone(searchParams.get('timeZone')),
+    // テスト表示（0.6.40）: api=3 で test=1 を宣言したリクエスト
+    // だけ、今日を2027年1月22日として応答する（ウィジェットの
+    // 二桁マーカー実機確認用）。宣言なし・test=0・不正値と、
+    // api未宣言・api=2 では無視し、応答は従来と不変。
+    test: api >= 3 && searchParams.get('test') === '1',
   }
 }
 // 曜日行の左空白数（0.6.18、シミュレータ画像実測で校正）。
@@ -423,10 +428,24 @@ function getNowParts(timeZone) {
   }
 }
 
+// テスト表示（0.6.40）の仮の今日。プラグイン側 TEST_TODAY と一致。
+const TEST_TODAY = { year: 2027, month: 1, day: 22 }
+
 function generateCalendar(year, month, options) {
   const displayOptions = options || { api: 1, dateFormat: 'ymd', language: 'en', weekStart: 0 }
-  const today = getToday(displayOptions.timeZone)
-  const now = getNowParts(displayOptions.timeZone)
+  // test=1 宣言時だけ年月も2027年1月に固定し、日付だけを
+  // 1月22日に置き換える（時刻は実時刻のまま）。
+  if (displayOptions.test) {
+    year = TEST_TODAY.year
+    month = TEST_TODAY.month
+  }
+  const today = displayOptions.test
+    ? { ...TEST_TODAY }
+    : getToday(displayOptions.timeZone)
+  const realNow = getNowParts(displayOptions.timeZone)
+  const now = displayOptions.test
+    ? { ...realNow, year: today.year, month: today.month, day: today.day }
+    : realNow
   const todayDow = new Date(today.year, today.month - 1, today.day).getDay()
   // 旧APIでは曜日表記も旧基準（warekiのときだけ日本語）。
   const columnOptions =

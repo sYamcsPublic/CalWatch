@@ -78,6 +78,7 @@ import {
   WIDGET_APP_VERSION_KEY,
   WIDGET_LANGUAGE_KEY,
   WIDGET_RICH_KEY,
+  WIDGET_TEST_KEY,
   WIDGET_TIME_ZONE_KEY,
   WIDGET_WEEK_START_KEY,
   centerDateLine,
@@ -107,11 +108,14 @@ const ID_HEADER = 1
 
 type YearMonth = { year: number; month: number }
 
-// テスト表示（0.6.39）: グラスメニューの末尾「テスト」で切り替える。
-// プラグインの今日を2027年1月22日（金）として描画し、二桁日付の
-// 今日マーカーを実機で確認できるようにする。状態は保存せず、
-// アプリを終了すれば通常に戻る。ウィジェットとバックエンド応答には
-// 影響しない（設定JSON・ミラーキーには書かない）。
+// テスト表示（0.6.39、0.6.40でウィジェットへ拡張）: グラスメニュー
+// 末尾「テスト」とスマホ側画面の切替で連動する。プラグインと
+// ウィジェット（カード・全画面）の今日を2027年1月22日（金）として
+// 描画し、二桁日付の今日マーカーを実機で確認できるようにする。
+// ウィジェットへはミラーキー（test=1宣言）で伝え、宣言した
+// リクエストだけバックエンドが1月22日として応答する。状態は設定
+// JSONに保存せず、起動時の saveSettings がミラーを '0' へ戻すため、
+// アプリを終了して開き直せば通常に戻る。
 let testMode = false
 
 function getToday(): { year: number; month: number; day: number } {
@@ -386,6 +390,14 @@ const phoneUi = initPhoneUi(HEADER_POSITION_LABELS, {
     void rebuildCurrent()
     phoneUi.setStatus('Saved / 保存しました')
   },
+  onTestModeChange: (on: boolean) => {
+    void setTestMode(on)
+    phoneUi.setStatus(
+      on
+        ? 'Test view on / テスト表示オン（ウィジェット反映は最大60秒）'
+        : 'Test view off / テスト表示オフ'
+    )
+  },
   onTimeZoneChange: (timeZone: string) => {
     // タイムゾーンはスマホ側画面だけで変更する（グラス側メニューには
     // 入れない、0.6.27）。今月を表示中だった場合は新しい現地の
@@ -413,6 +425,21 @@ const bridge = await waitForEvenAppBridge()
 let today = getToday()
 let current: YearMonth = { year: today.year, month: today.month }
 
+// テスト表示の切替（0.6.40）。グラスメニューとスマホ側画面の
+// 両方からここを通り、プラグイン表示・スマホ側プレビュー・
+// ウィジェット用ミラーをそろえる。入るときも戻るときも、その
+// 「今日」の月を表示し、ヘッダーのみ表示中だった場合は
+// カレンダー表示へ戻してマーカーを見せる。
+async function setTestMode(on: boolean): Promise<void> {
+  testMode = on
+  headerOnly = false
+  today = getToday()
+  current = { year: today.year, month: today.month }
+  phoneUi.updateTestMode(testMode)
+  await saveSettings()
+  await rebuildCurrent()
+}
+
 async function saveSettings(): Promise<void> {
   try {
     await bridge.setLocalStorage(
@@ -431,6 +458,11 @@ async function saveSettings(): Promise<void> {
     // が、更新前の0.6.33ウィジェットが rich=0 のまま残らない
     // ようにする（バックエンドも api=3 では rich を無視する）。
     await bridge.setLocalStorage(WIDGET_RICH_KEY, '1')
+    // テスト表示のミラー（0.6.40）。'1' のときだけウィジェット
+    // リクエストに test=1 が乗り、バックエンドが2027年1月22日
+    // として応答する。起動時は testMode=false のままここを通る
+    // ため、前回終了時に '1' が残っていても通常へ戻る。
+    await bridge.setLocalStorage(WIDGET_TEST_KEY, testMode ? '1' : '0')
     await bridge.setLocalStorage(
       WIDGET_WEEK_START_KEY,
       String(settings.weekStart)
@@ -892,14 +924,9 @@ bridge.onEvenHubEvent((event) => {
       phoneUi.updateSettings(settings)
       void rebuildCurrent()
     } else if (menuItemClickEvent.itemID === MENU_ITEM_TEST) {
-      // テスト表示の往復（0.6.39）。保存はしない。入るときも
-      // 戻るときも、その「今日」の月を表示し、ヘッダーのみ表示
-      // 中だった場合はカレンダー表示へ戻してマーカーを見せる。
-      testMode = !testMode
-      headerOnly = false
-      today = getToday()
-      current = { year: today.year, month: today.month }
-      void rebuildCurrent()
+      // テスト表示の往復（0.6.39、0.6.40でウィジェット連動）。
+      // 設定には保存せず、ミラーキーだけを書き換える。
+      void setTestMode(!testMode)
     }
     return
   }

@@ -78,6 +78,13 @@ export const WIDGET_TIME_ZONE_KEY = 'calwatch.widget.timeZone'
 export const WIDGET_API_KEY = 'calwatch.widget.api'
 export const WIDGET_APP_VERSION_KEY = 'calwatch.widget.appVersion'
 /**
+ * テスト表示のミラーキー（0.6.40）。プラグイン／スマホ側のテスト
+ * 切替と連動し、'1' のときだけウィジェットリクエストに test=1 が
+ * 乗り、バックエンドが2027年1月22日として応答する。状態自体は
+ * 設定JSONに保存せず、起動時に '0' を書き直して通常へ戻す。
+ */
+export const WIDGET_TEST_KEY = 'calwatch.widget.test'
+/**
  * 旧リッチ切替のミラーキー（0.6.34で切替廃止）。manifest の config
  * からは外したが、更新前の0.6.33ウィジェットが rich=0 のまま
  * 残らないよう、main.ts が '1' を書き続ける移行用に残す。
@@ -99,7 +106,7 @@ export const WIDGET_RICH_KEY = 'calwatch.widget.richCalendar'
  */
 export const BACKEND_API_VERSION = '3'
 /** 診断用の併送。バックエンドのロジック切替には使わない。 */
-export const APP_VERSION = '0.6.39'
+export const APP_VERSION = '0.6.40'
 
 /**
  * スマホのシステム設定のタイムゾーン（IANA名、例: Asia/Tokyo、
@@ -441,11 +448,14 @@ export function menuItemLabels(
 }
 
 /**
- * テスト表示（0.6.39）: グラスメニューの「テスト」で、プラグインの
- * 今日を2027年1月22日（金）として描画する。二桁日付の今日マーカーを
- * 実機で確認するためのもので、状態は保存せずアプリ終了で通常に戻る。
- * ウィジェット（カード・全画面）とバックエンド応答には影響しない。
- * 時刻は実時刻のまま、日付だけを1月22日に置き換える。
+ * テスト表示（0.6.39、0.6.40でウィジェットへ拡張）: グラスメニューの
+ * 「テスト」またはスマホ側画面の切替で、プラグインとウィジェット
+ * （カード・全画面）の今日を2027年1月22日（金）として描画する。
+ * 二桁日付の今日マーカーを実機で確認するためのもので、状態は
+ * 設定に保存せず、アプリ終了後の次回起動で通常に戻る。ウィジェットは
+ * config経由の test=1 宣言があるリクエストだけ1月22日として応答し、
+ * 宣言なし・旧版の応答は不変。時刻は実時刻のまま、日付だけを
+ * 1月22日に置き換える。
  */
 export const TEST_TODAY = { year: 2027, month: 1, day: 22 } as const
 /** 2027年1月22日の曜日（0=日曜、金曜=5）。 */

@@ -37,6 +37,8 @@ import {
   TIME_ZONE_OPTIONS,
   WEEK_STARTS,
   WEEK_START_LABELS,
+  TEST_TODAY,
+  TEST_TODAY_DOW,
   formatDateExample,
   formatDateLine,
   formatMonthLine,
@@ -55,6 +57,7 @@ export interface PhoneUiHandlers {
   onLanguageChange: (language: Language) => void
   onWeekStartChange: (weekStart: WeekStart) => void
   onTimeZoneChange: (timeZone: string) => void
+  onTestModeChange: (on: boolean) => void
 }
 
 export interface PhoneUi {
@@ -63,6 +66,8 @@ export interface PhoneUi {
   /** グラス側メニュー等、外部で設定が変わったときに表示をそろえる。 */
   updateSettings: (settings: CalWatchSettings) => void
   updateHeaderPosition: (index: number) => void
+  /** テスト表示（0.6.40）の状態を切替とプレビューへ反映する。 */
+  updateTestMode: (on: boolean) => void
   setStatus: (text: string) => void
 }
 
@@ -92,20 +97,26 @@ function buildCalendarPreview(card: HTMLElement): PreviewParts {
   return { clock, title, grid }
 }
 
-function clockText(settings: CalWatchSettings): string {
-  const now = getZonedNowParts(resolveTimeZone(settings))
+function clockText(settings: CalWatchSettings, testMode = false): string {
+  const realNow = getZonedNowParts(resolveTimeZone(settings))
+  // テスト表示中は日付だけ2027年1月22日（金）に置き換え、時刻は
+  // 実時刻のまま（プラグイン・ウィジェットと同じ扱い、0.6.40）。
+  const now = testMode
+    ? { ...realNow, ...TEST_TODAY, dow: TEST_TODAY_DOW }
+    : realNow
   return formatDateLine(now, settings.language, true)
 }
 
 function renderCalendarPreview(
   parts: PreviewParts,
-  settings: CalWatchSettings
+  settings: CalWatchSettings,
+  testMode = false
 ): void {
   const now = getZonedNowParts(resolveTimeZone(settings))
-  const year = now.year
-  const month = now.month
-  const today = now.day
-  parts.clock.textContent = clockText(settings)
+  const year = testMode ? TEST_TODAY.year : now.year
+  const month = testMode ? TEST_TODAY.month : now.month
+  const today = testMode ? TEST_TODAY.day : now.day
+  parts.clock.textContent = clockText(settings, testMode)
   parts.title.textContent = formatMonthLine(year, month, settings.language)
 
   const firstDay = new Date(year, month - 1, 1).getDay()
@@ -147,11 +158,13 @@ export function initPhoneUi(
       setReady: () => {},
       updateSettings: () => {},
       updateHeaderPosition: () => {},
+      updateTestMode: () => {},
       setStatus: () => {},
     }
   }
 
   let currentSettings: CalWatchSettings = { ...DEFAULT_SETTINGS }
+  let currentTestMode = false
 
   const main = el('main', 'phone-main')
 
@@ -309,6 +322,45 @@ export function initPhoneUi(
   lockToggle.append(lockInput, el('span', 'phone-toggle-track'))
   lockRow.append(lockText, lockToggle)
   controlCard.append(lockRow)
+
+  // テスト表示（0.6.40）: グラスメニューの「テスト」と連動し、
+  // プラグイン・ウィジェット・このプレビューの今日を2027年
+  // 1月22日として表示する。二桁日付のマーカー確認用で、状態は
+  // 保存されず、アプリを開き直すと通常に戻る。
+  controlCard.append(el('div', 'phone-divider'))
+  const testRow = el('div', 'phone-toggle-row')
+  const testText = el(
+    'div',
+    'phone-toggle-text',
+    'Test View (22 Jan 2027) / テスト表示（2027年1月22日）'
+  )
+  testText.append(
+    el(
+      'small',
+      undefined,
+      'Pretends today is Friday 22 Jan 2027 on the plugin, the ' +
+        'widget, and this preview, to check the two-digit today ' +
+        'marker. The clock keeps the real time. Not saved: ' +
+        'reopening the app returns to the real today. The widget ' +
+        'may take up to 60 seconds to follow. / ' +
+        'プラグイン・ウィジェット・このプレビューで、今日を2027年' +
+        '1月22日（金）として表示し、二桁日付のマーカーを確認でき' +
+        'ます。時刻は実時刻のままです。保存されず、アプリを開き' +
+        '直すと通常に戻ります。ウィジェットへの反映には最大60秒' +
+        'ほどかかる場合があります。'
+    )
+  )
+  const testToggle = el('label', 'phone-toggle')
+  const testInput = el('input')
+  testInput.type = 'checkbox'
+  testInput.disabled = true
+  testInput.setAttribute('aria-label', 'Test View')
+  testInput.addEventListener('change', () => {
+    handlers.onTestModeChange(testInput.checked)
+  })
+  testToggle.append(testInput, el('span', 'phone-toggle-track'))
+  testRow.append(testText, testToggle)
+  controlCard.append(testRow)
   controlSection.append(controlCard)
 
   // --- How to Use / 使い方 ---
@@ -323,8 +375,8 @@ export function initPhoneUi(
       'スワイプ下：翌月へ（ヘッダーのみ表示中は位置を次へ）',
     'Tap: back to this month, or switch header-only view / ' +
       'タップ：今月へ戻る／ヘッダーのみ表示と切り替え',
-    'Tap + long press: menu (Scroll Lock, Week Starts On, Language) / ' +
-      'タップ＋長押し：メニュー（スクロール固定、週開始、言語）',
+    'Tap + long press: menu (Scroll Lock, Week Starts On, Language, Test) / ' +
+      'タップ＋長押し：メニュー（スクロール固定、週開始、言語、テスト）',
     'Double tap: exit confirmation / ダブルタップ：終了確認',
   ]) {
     helpList.append(el('li', undefined, text))
@@ -371,7 +423,7 @@ export function initPhoneUi(
   }
   updateLanguageExample(DEFAULT_SETTINGS.language)
 
-  renderCalendarPreview(preview, currentSettings)
+  renderCalendarPreview(preview, currentSettings, currentTestMode)
   const zonedDayKey = () => {
     const zoned = getZonedNowParts(resolveTimeZone(currentSettings))
     return zoned.year * 10000 + zoned.month * 100 + zoned.day
@@ -383,11 +435,11 @@ export function initPhoneUi(
     const dayKey = zonedDayKey()
     if (dayKey !== lastRenderedDay) {
       lastRenderedDay = dayKey
-      renderCalendarPreview(preview, currentSettings)
+      renderCalendarPreview(preview, currentSettings, currentTestMode)
       updateLanguageExample(currentSettings.language)
       return
     }
-    preview.clock.textContent = clockText(currentSettings)
+    preview.clock.textContent = clockText(currentSettings, currentTestMode)
   }, 1000)
 
   const applySettings = (settings: CalWatchSettings) => {
@@ -397,7 +449,7 @@ export function initPhoneUi(
     weekSelect.value = String(settings.weekStart)
     timeZoneSelect.value = settings.timeZone
     updateLanguageExample(settings.language)
-    renderCalendarPreview(preview, settings)
+    renderCalendarPreview(preview, settings, currentTestMode)
   }
 
   return {
@@ -409,9 +461,15 @@ export function initPhoneUi(
       weekSelect.disabled = false
       timeZoneSelect.disabled = false
       lockInput.disabled = false
+      testInput.disabled = false
       status.textContent = ''
     },
     updateSettings: applySettings,
+    updateTestMode(on) {
+      currentTestMode = on
+      testInput.checked = on
+      renderCalendarPreview(preview, currentSettings, currentTestMode)
+    },
     updateHeaderPosition(index) {
       positionSelect.value = String(index)
     },
